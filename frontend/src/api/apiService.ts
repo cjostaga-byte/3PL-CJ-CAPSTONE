@@ -498,8 +498,10 @@ export const paymentAccountAPI = {
    PREDICTIONS API
 ========================= */
 export const predictionsAPI = {
-  getOverview: async (days: number = 14) => {
-    const response = await apiClient.get(API_ENDPOINTS.PREDICTIONS_OVERVIEW, { params: { days } });
+  getOverview: async (days: number = 14, refresh: boolean = false) => {
+    const params: Record<string, any> = { days };
+    if (refresh) params.refresh = 'true';
+    const response = await apiClient.get(API_ENDPOINTS.PREDICTIONS_OVERVIEW, { params });
     return response.data;
   },
   getAttrition: async () => {
