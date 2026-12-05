@@ -2,7 +2,7 @@ import { useState, useMemo, useEffect } from 'react';
 import { Card, Badge, LoadingSpinner, EmptyState } from '@/components/common';
 import { SkeletonTable } from '@/components/Skeleton';
 import { EmployeeAccessControlModal } from '@/components/EmployeeAccessControlModal';
-import { useGetEmployees, useGetEmployeeSummary, useGetHubs, useGetActivityLogs, useGetSecurityAlerts } from '@/hooks/useQueries';
+import { useGetEmployees, useGetEmployeeSummary, useGetHubs } from '@/hooks/useQueries';
 import { Search, ChevronLeft, ChevronRight } from 'lucide-react';
 import { normalizeApiResponse } from '@/utils/apiResponseHandler';
 import { Sidebar } from '@/components/Sidebar';
@@ -52,8 +52,6 @@ export const AccessControlPage = () => {
 
   // Fetch paginated data
   const { data: employeesData, isLoading, refetch: refetchEmployees } = useGetEmployees(employeeParams);
-  const { data: activityLogsData } = useGetActivityLogs({ limit: 10 });
-  const { data: securityAlertsData } = useGetSecurityAlerts();
 
   const handleManageClick = (employee: any) => {
     setSelectedEmployee(employee);
@@ -69,11 +67,6 @@ export const AccessControlPage = () => {
     refetchEmployees();
     handleModalClose();
   };
-
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const activityLogs = normalizeApiResponse(activityLogsData);
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const securityAlerts = normalizeApiResponse(securityAlertsData);
 
   const roles = ['All', 'Admin', 'HR', 'Employee', 'Rider', 'Driver'];
   const hubs = useMemo(() => ['All', ...rawHubs.map((h: any) => h.name)], [rawHubs]);

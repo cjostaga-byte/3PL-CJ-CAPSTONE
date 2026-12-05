@@ -40,6 +40,16 @@ import {
   Hash,
 } from 'lucide-react';
 import { normalizeApiResponse } from '@/utils/apiResponseHandler';
+import {
+  MANILA_DEFAULT,
+  isWithinPhilippines,
+  getHubCoordinates,
+  getLiveLocationCoordinates,
+  isLiveLocationOnline,
+  getEmployeeRoleCategory,
+  getRoleMarkerVisuals,
+  HUB_MARKER_ICON,
+} from '@/utils/mapMarkers';
 
 import {
   MapContainer,
@@ -67,11 +77,6 @@ const OSRM_BASE = 'https://router.project-osrm.org/route/v1';
 const WALKING_SPEED_KMH = 4.8;
 const CYCLING_SPEED_KMH = 15;
 const DRIVING_SPEED_KMH = 35;
-const MANILA_DEFAULT: [number, number] = [14.5995, 120.9842];
-
-const isWithinPhilippines = (lat: number, lon: number): boolean => {
-  return lat >= 4.0 && lat <= 22.0 && lon >= 116.0 && lon <= 127.5;
-};
 
 // ======================================
 // TYPES
@@ -870,7 +875,7 @@ const HubCard = ({
 // ======================================
 
 export const AdminHubsPage = () => {
-  const { canViewEmployees, isHR, employee } = useAuth();
+  const { canViewEmployees, isHR, isAdmin, user, employee } = useAuth();
   const { isDarkMode } = useTheme();
   // `navigate` declared earlier but unused; remove to avoid lint "assigned but never used"
 
@@ -939,44 +944,18 @@ export const AdminHubsPage = () => {
   // ======================================
 
   useEffect(() => {
-    if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        (position) => {
-          const { latitude, longitude } = position.coords;
-          if (isWithinPhilippines(latitude, longitude)) {
-            setUserLocation([latitude, longitude]);
-          } else {
-            setUserLocation(MANILA_DEFAULT);
-          }
-        },
-        () => {
-          setUserLocation(MANILA_DEFAULT);
+    if (!navigator.geolocation) return;
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        const { latitude, longitude } = position.coords;
+        if (isWithinPhilippines(latitude, longitude)) {
+          setUserLocation([latitude, longitude]);
         }
-      );
-    } else {
-      setUserLocation(MANILA_DEFAULT);
-    }
+      },
+      () => {},
+      { enableHighAccuracy: true, maximumAge: 15000, timeout: 10000 }
+    );
   }, []);
-
-  // ======================================
-  // CITY COORDS
-  // ======================================
-
-  const cityCoords: Record<string, [number, number]> = {
-    manila: [14.5995, 120.9842],
-    quezon: [14.676, 121.0437],
-    cebu: [10.3157, 123.8854],
-    davao: [7.0731, 125.6121],
-  };
-
-  const getHubCoordinates = useCallback(
-    (hub: Hub): [number, number] => {
-      if (hub.latitude && hub.longitude) return [Number(hub.latitude), Number(hub.longitude)];
-      const city = hub.city?.toLowerCase() ?? '';
-      return cityCoords[city] || [14.5995, 120.9842];
-    },
-    []
-  );
 
   // ======================================
   // WEATHER
@@ -998,184 +977,47 @@ export const AdminHubsPage = () => {
   }, [hubState.selectedHub]);
 
   // ======================================
-  // ICONS (Custom Color Scheme)
-  // Hubs: Green, Riders: Blue, Sorters: Orange, Admin: Red, HR: Black
-  // ======================================
-
-  const hubIcon = useMemo(
-    () =>
-      L.divIcon({
-        className: '',
-        html: `
-        <div
-          style="
-            width:18px;
-            height:18px;
-            background:#10b981;
-            border-radius:999px;
-            border:3px solid white;
-            box-shadow:
-              0 0 0 4px rgba(16,185,129,.25),
-              0 0 14px rgba(16,185,129,.85);
-          "
-        ></div>
-        `,
-        iconSize: [18, 18],
-      }),
-    []
-  );
-
-  const userIcon = useMemo(
-    () =>
-      L.divIcon({
-        className: '',
-        html: `<div style="width:16px;height:16px;background:#3b82f6;border-radius:999px;border:3px solid white;box-shadow:0 4px 12px rgba(59,130,246,.4);"></div>`,
-        iconSize: [16, 16],
-      }),
-    []
-  );
-
-  const riderIcon = useMemo(
-    () =>
-      L.divIcon({
-        className: '',
-        html: `
-        <div
-          style="
-            width:14px;
-            height:14px;
-            background:#3b82f6;
-            border-radius:999px;
-            border:2.5px solid white;
-            box-shadow:
-              0 0 0 3px rgba(59,130,246,.35),
-              0 2px 8px rgba(0,0,0,0.35);
-          "
-        ></div>
-        `,
-        iconSize: [14, 14],
-      }),
-    []
-  );
-
-  const sorterIcon = useMemo(
-    () =>
-      L.divIcon({
-        className: '',
-        html: `
-        <div
-          style="
-            width:14px;
-            height:14px;
-            background:#f97316;
-            border-radius:999px;
-            border:2.5px solid white;
-            box-shadow:
-              0 0 0 3px rgba(249,115,22,.35),
-              0 2px 8px rgba(0,0,0,0.35);
-          "
-        ></div>
-        `,
-        iconSize: [14, 14],
-      }),
-    []
-  );
-
-  const adminIcon = useMemo(
-    () =>
-      L.divIcon({
-        className: '',
-        html: `
-        <div
-          style="
-            width:14px;
-            height:14px;
-            background:#ef4444;
-            border-radius:999px;
-            border:2.5px solid white;
-            box-shadow:
-              0 0 0 3px rgba(239,68,68,.35),
-              0 2px 8px rgba(0,0,0,0.35);
-          "
-        ></div>
-        `,
-        iconSize: [14, 14],
-      }),
-    []
-  );
-
-  const hrIcon = useMemo(
-    () =>
-      L.divIcon({
-        className: '',
-        html: `
-        <div
-          style="
-            width:14px;
-            height:14px;
-            background:#0f172a;
-            border-radius:999px;
-            border:2.5px solid white;
-            box-shadow:
-              0 0 0 3px rgba(15,23,42,.35),
-              0 2px 8px rgba(0,0,0,0.45);
-          "
-        ></div>
-        `,
-        iconSize: [14, 14],
-      }),
-    []
-  );
-
-  const getEmployeeRoleCategory = (loc: any): 'admin' | 'hr' | 'sorter' | 'rider' => {
-    const role = (loc.role || '').toString().toLowerCase();
-    const pos = (loc.position || '').toString().toLowerCase();
-    if (role === 'admin' || pos.includes('admin')) {
-      return 'admin';
-    }
-    if (role === 'hr' || pos.includes('hr') || pos.includes('human resource')) {
-      return 'hr';
-    }
-    if (pos.includes('sorter') || pos.includes('warehouse') || role === 'sorter') {
-      return 'sorter';
-    }
-    return 'rider';
-  };
-
-  const getRoleIconAndColor = (cat: 'admin' | 'hr' | 'sorter' | 'rider') => {
-    switch (cat) {
-      case 'admin':
-        return { icon: adminIcon, dotClass: 'bg-red-500', label: 'Admin' };
-      case 'hr':
-        return { icon: hrIcon, dotClass: 'bg-slate-900', label: 'HR' };
-      case 'sorter':
-        return { icon: sorterIcon, dotClass: 'bg-orange-500', label: 'Sorter' };
-      case 'rider':
-      default:
-        return { icon: riderIcon, dotClass: 'bg-blue-500', label: 'Rider' };
-    }
-  };
-
-  const getLiveLocationCoordinates = useCallback(
-    (loc: any): [number, number] | null => {
-      const lat = loc.latitude || loc.clock_in_latitude;
-      const lng = loc.longitude || loc.clock_in_longitude;
-      if (lat && lng && !isNaN(Number(lat)) && !isNaN(Number(lng)) && Number(lat) !== 0) {
-        return [Number(lat), Number(lng)];
-      }
-      return null;
-    },
-    []
-  );
-
-  // ======================================
-  // FILTER HUBS
+  // FILTER HUBS & ONLINE LIVE LOCATIONS
   // ======================================
 
   const managedHubIds = useMemo(() => {
     if (!isHR || !employee?.hr_permissions?.managed_hubs) return null;
     return employee.hr_permissions.managed_hubs.map((h: any) => typeof h === 'number' ? h : h.id);
   }, [isHR, employee]);
+
+  const onlineLiveLocations = useMemo(() => {
+    const seenKeys = new Set<string>();
+    return liveLocations.filter((loc: any) => {
+      if (!isLiveLocationOnline(loc, 5)) return false;
+      if (isHR && managedHubIds && loc.hub && !managedHubIds.includes(loc.hub)) {
+        return false;
+      }
+      const key = String(loc.employee ?? loc.id ?? '');
+      if (key) {
+        if (seenKeys.has(key)) return false;
+        seenKeys.add(key);
+      }
+      return true;
+    });
+  }, [liveLocations, isHR, managedHubIds]);
+
+  const selfRoleVisuals = useMemo(() => {
+    if (isAdmin || (user as any)?.is_superuser || user?.role?.toLowerCase() === 'admin') {
+      return getRoleMarkerVisuals('admin');
+    }
+    if (isHR || user?.role?.toLowerCase() === 'hr') {
+      return getRoleMarkerVisuals('hr');
+    }
+    return getRoleMarkerVisuals(getEmployeeRoleCategory(employee || { role: user?.role }));
+  }, [isAdmin, isHR, user, employee]);
+
+  const showSelfLocationMarker = useMemo(() => {
+    if (!userLocation) return false;
+    if (employee?.id && onlineLiveLocations.some((l: any) => l.employee === employee.id)) {
+      return false;
+    }
+    return true;
+  }, [userLocation, employee, onlineLiveLocations]);
 
   const filteredHubs = useMemo(() => {
     let allowedHubs = hubs;
@@ -1459,9 +1301,17 @@ export const AdminHubsPage = () => {
                     url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
                   />
 
-                  {userLocation && (
-                    <Marker position={userLocation} icon={userIcon}>
-                      <Popup>Your Location</Popup>
+                  {showSelfLocationMarker && userLocation && (
+                    <Marker position={userLocation} icon={selfRoleVisuals.icon}>
+                      <Popup>
+                        <div className="p-1 min-w-[140px]">
+                          <div className="flex items-center gap-1.5 mb-1">
+                            <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${selfRoleVisuals.dotClass}`} />
+                            <p className="font-bold text-xs text-gray-900">Your Location</p>
+                          </div>
+                          <p className="text-[11px] text-gray-600">Role: {selfRoleVisuals.label}</p>
+                        </div>
+                      </Popup>
                     </Marker>
                   )}
 
@@ -1470,7 +1320,7 @@ export const AdminHubsPage = () => {
                     <Marker
                       key={hub.id}
                       position={getHubCoordinates(hub)}
-                      icon={hubIcon}
+                      icon={HUB_MARKER_ICON}
                       eventHandlers={{ click: () => handleMarkerClick(hub) }}
                     >
                       <Popup>
@@ -1485,12 +1335,12 @@ export const AdminHubsPage = () => {
                     </Marker>
                   ))}
 
-                  {/* Live Employee Markers (Only shown when employee opens/shares location) */}
-                  {liveLocations.map((loc: any) => {
+                  {/* Live Employee Markers (Online users only) */}
+                  {onlineLiveLocations.map((loc: any) => {
                     const coords = getLiveLocationCoordinates(loc);
                     if (!coords) return null;
                     const cat = getEmployeeRoleCategory(loc);
-                    const { icon, dotClass, label } = getRoleIconAndColor(cat);
+                    const { icon, dotClass, label } = getRoleMarkerVisuals(cat);
 
                     return (
                       <Marker key={`live-loc-${loc.id || loc.employee}`} position={coords} icon={icon}>

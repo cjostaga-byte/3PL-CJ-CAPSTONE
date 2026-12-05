@@ -44,7 +44,9 @@ export default defineConfig({
             id.includes('@tanstack/react-query')
           ) return 'vendor_react';
 
-          if (id.includes('recharts')) return 'vendor_charts';
+          if (id.includes('phil-reg-prov-mun-brgy')) return 'vendor_ph_locations';
+          if (id.includes('xlsx')) return 'vendor_xlsx';
+          if (id.includes('recharts') || id.includes('d3-')) return 'vendor_charts';
           if (id.includes('leaflet') || id.includes('react-leaflet')) return 'vendor_leaflet';
           if (id.includes('jspdf') || id.includes('html2canvas')) return 'vendor_pdf';
           if (id.includes('lucide-react')) return 'vendor_icons';

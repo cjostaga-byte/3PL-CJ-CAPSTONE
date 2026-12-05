@@ -108,7 +108,7 @@ def get_managed_hub_ids(user):
         return [emp.hub_id] if emp.hub_id else []
 
 from .serializers import (
-    HubSerializer, EmployeeSerializer, EmployeeListSerializer, EmployeeCreateSerializer, EmployeeDocumentSerializer,
+    HubSerializer, EmployeeSerializer, EmployeeListSerializer, EmployeeLiteSerializer, EmployeeCreateSerializer, EmployeeDocumentSerializer,
     EditRequestSerializer, LeaveRequestSerializer, LoginSerializer, AttendanceSerializer, ManualAttendanceSerializer, 
     LiveLocationSerializer, PayrollSerializer, ActivityLogSerializer, SecurityAlertSerializer, HRPermissionSerializer
 )
@@ -185,18 +185,22 @@ class MetaView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, key=None):
+        lite_mode = request.query_params.get('lite', '').lower() in ('1', 'true', 'yes')
         meta_data = {
             'roles': [choice[0] for choice in Employee.ROLE_CHOICES],
             'statuses': [choice[0] for choice in Employee.STATUS_CHOICES],
             'employmentTypes': [choice[0] for choice in Employee.EMPLOYMENT_TYPE_CHOICES],
             'positions': list(Employee.objects.order_by('position').values_list('position', flat=True).distinct()),
             'hubs': HubSerializer(
-                apply_hr_hub_filter(Hub.objects.order_by('name'), request.user, hub_field='id'),
+                apply_hr_hub_filter(
+                    Hub.objects.annotate(_employee_count=Count('employees')).order_by('name'),
+                    request.user,
+                    hub_field='id',
+                ),
                 many=True,
                 context={'request': request}
             ).data,
-            # Use cached locations — avoids disk I/O on every request
-            'locations': _load_philippine_locations(),
+            'locations': {} if lite_mode else _load_philippine_locations(),
         }
 
         if key:
@@ -221,6 +225,8 @@ class EmployeeViewSet(viewsets.ModelViewSet):
         if self.action == 'create':
             return EmployeeCreateSerializer
         if self.action == 'list':
+            if self.request.query_params.get('lite', '').lower() in ('1', 'true', 'yes'):
+                return EmployeeLiteSerializer
             return EmployeeListSerializer
         return EmployeeSerializer
     
@@ -352,14 +358,25 @@ class EmployeeViewSet(viewsets.ModelViewSet):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     def get_queryset(self):
-        queryset = Employee.objects.all().select_related('hub', 'user').order_by('-id')
-        if getattr(self, 'action', None) == 'list':
-            queryset = queryset.prefetch_related(
-                Prefetch(
-                    'saved_images',
-                    queryset=SavedImage.objects.filter(image_type='profile').order_by('-id').only('id', 'employee_id'),
-                )
+        is_lite = (
+            getattr(self, 'action', None) == 'list'
+            and self.request.query_params.get('lite', '').lower() in ('1', 'true', 'yes')
+        )
+        if is_lite:
+            queryset = Employee.objects.all().select_related('hub').order_by('-id').only(
+                'id', 'firstname', 'lastname', 'middle_initial',
+                'employee_id', 'jtp_code', 'position', 'role', 'status',
+                'employment_type', 'hub_id', 'hub__name', 'is_active', 'can_login',
             )
+        else:
+            queryset = Employee.objects.all().select_related('hub', 'user').order_by('-id')
+            if getattr(self, 'action', None) == 'list':
+                queryset = queryset.prefetch_related(
+                    Prefetch(
+                        'saved_images',
+                        queryset=SavedImage.objects.filter(image_type='profile').order_by('-id').only('id', 'employee_id'),
+                    )
+                )
         queryset = apply_hr_hub_filter(queryset, self.request.user, hub_field='hub')
         hub_id = self.request.query_params.get('hub_id')
         if hub_id:
@@ -438,26 +455,30 @@ class EmployeeViewSet(viewsets.ModelViewSet):
         if user_employee and getattr(user_employee, 'role', '').lower() == 'hr':
             qs = qs.exclude(role__iexact='admin')
 
-        resigned_count = qs.filter(status__in=['Resign', 'Resigned']).count()
-        total_count = qs.count()
+        agg = qs.aggregate(
+            total=Count('id'),
+            resigned=Count('id', filter=Q(status__in=['Resign', 'Resigned'])),
+            active=Count('id', filter=Q(status='Active')),
+            awol=Count('id', filter=Q(status='AWOL')),
+            blacklist=Count('id', filter=Q(status='Blacklist')),
+            locked=Count('id', filter=Q(can_login=False)),
+            active_users=Count('id', filter=Q(is_active=True, can_login=True)),
+            deactivated=Count('id', filter=Q(is_active=False)),
+        )
+        total_count = agg['total'] or 0
+        resigned_count = agg['resigned'] or 0
         current_count = total_count - resigned_count
-        active_count = qs.filter(status='Active').count()
-        awol_count = qs.filter(status='AWOL').count()
-        blacklist_count = qs.filter(status='Blacklist').count()
-        locked_count = qs.filter(can_login=False).count()
-        active_login_count = qs.filter(is_active=True, can_login=True).count()
-        deactivated_count = qs.filter(is_active=False).count()
 
         return Response({
             'total': total_count,
             'current': current_count,
             'resigned': resigned_count,
-            'active': active_count,
-            'awol': awol_count,
-            'blacklist': blacklist_count,
-            'locked': locked_count,
-            'active_users': active_login_count,
-            'deactivated': deactivated_count,
+            'active': agg['active'] or 0,
+            'awol': agg['awol'] or 0,
+            'blacklist': agg['blacklist'] or 0,
+            'locked': agg['locked'] or 0,
+            'active_users': agg['active_users'] or 0,
+            'deactivated': agg['deactivated'] or 0,
         })
 
     @action(detail=False, methods=['post'])
@@ -664,6 +685,7 @@ def logout_view(request):
         emp = Employee.objects.get(user=request.user)
         emp.last_activity = None
         emp.save(update_fields=['last_activity'])
+        LiveLocation.objects.filter(employee=emp).delete()
         ActivityLog.objects.create(
             user=request.user,
             employee=emp,
@@ -956,7 +978,7 @@ class AttendanceViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         queryset = Attendance.objects.exclude(
             employee__role__in=['Admin', 'HR']
-        ).select_related('employee', 'employee__hub').prefetch_related(
+        ).select_related('employee', 'employee__hub', 'approved_by').prefetch_related(
             Prefetch('saved_images', queryset=SavedImage.objects.only('id', 'image_type', 'attendance_id'))
         ).order_by('-date', '-clock_in_time')
         queryset = apply_hr_hub_filter(queryset, self.request.user, hub_field='employee__hub')
@@ -1795,7 +1817,14 @@ class LeaveRequestViewSet(viewsets.ModelViewSet):
         qs = (
             LeaveRequest.objects.all()
             .select_related('employee', 'reviewed_by')
-            .prefetch_related('attachments')
+            .prefetch_related(
+                Prefetch(
+                    'attachments__saved_images',
+                    queryset=SavedImage.objects.filter(image_type='leave_attachment').only(
+                        'id', 'image_type', 'original_filename', 'leave_attachment_id'
+                    ),
+                )
+            )
             .order_by('-created_at')
         )
         user = self.request.user
@@ -1950,7 +1979,17 @@ class EditRequestViewSet(viewsets.ModelViewSet):
 
     
     def get_queryset(self):
-        queryset = EditRequest.objects.all().select_related('employee', 'reviewed_by').order_by('-created_at')
+        queryset = (
+            EditRequest.objects.all()
+            .select_related('employee', 'reviewed_by')
+            .prefetch_related(
+                Prefetch(
+                    'saved_images',
+                    queryset=SavedImage.objects.filter(image_type='edit_request').only('id', 'image_type', 'edit_request_id'),
+                )
+            )
+            .order_by('-created_at')
+        )
         status = self.request.query_params.get('status')
         if status:
             queryset = queryset.filter(status=status)
@@ -2830,10 +2869,29 @@ class PayrollSummaryView(APIView):
 
 
 class LiveLocationViewSet(viewsets.ModelViewSet):
-    """Live location tracking"""
+    """Live location tracking for currently online users only."""
     queryset = LiveLocation.objects.all().order_by('-timestamp')
     serializer_class = LiveLocationSerializer
     permission_classes = [IsAuthenticated]
+    pagination_class = None
+
+    def get_queryset(self):
+        threshold = timezone.now() - timedelta(minutes=5)
+        qs = (
+            LiveLocation.objects
+            .filter(
+                timestamp__gte=threshold,
+                employee__is_active=True,
+                latitude__gte=4.5,
+                latitude__lte=21.5,
+                longitude__gte=116.5,
+                longitude__lte=127.0,
+            )
+            .exclude(employee__status__in=['Resign', 'Resigned', 'Blacklist', 'AWOL'])
+            .select_related('employee', 'employee__hub', 'employee__user')
+            .order_by('-timestamp')
+        )
+        return apply_hr_hub_filter(qs, self.request.user, hub_field='employee__hub')
 
     def create(self, request, *args, **kwargs):
         emp = getattr(request.user, 'employee', None) or getattr(request.user, 'employee_profile', None)
@@ -3733,6 +3791,7 @@ class DashboardAnalyticsView(APIView):
     def get(self, request):
         from datetime import date as date_cls, timedelta
         from collections import defaultdict
+        from django.core.cache import cache
         from django.db.models import Q, Count, Sum
 
         today = timezone.localdate()
@@ -3741,6 +3800,13 @@ class DashboardAnalyticsView(APIView):
         # --- Apply hub filter for HR users ---
         managed_hub_ids = get_managed_hub_ids(request.user)
         is_hr = managed_hub_ids is not None
+
+        hub_scope_key = 'all' if managed_hub_ids is None else ','.join(str(i) for i in sorted(managed_hub_ids))
+        cache_key = f'dashboard_analytics_{"hr" if is_hr else "admin"}_{hub_scope_key}_{today}'
+        if request.query_params.get('refresh', '').lower() != 'true':
+            cached_payload = cache.get(cache_key)
+            if cached_payload:
+                return Response(cached_payload)
 
         def filter_employees(qs):
             if managed_hub_ids is not None:
@@ -4083,25 +4149,26 @@ class DashboardAnalyticsView(APIView):
                 'total_pay': float(pt['total_net_pay'] or 0),
             })
 
-        # ── 12. Highest Paid Employee per Hub (Optimized Query) ──
+        # ── 12. Highest Paid Employee per Hub (Lightweight Values Query) ──
         highest_paid_employees = []
         top_payrolls_by_hub = {}
-        for p in (
+        for row in (
             Payroll.objects.filter(employee__hub__in=hubs_qs)
-            .select_related('employee', 'employee__hub')
             .order_by('employee__hub_id', '-net_pay')
+            .values('employee__hub_id', 'employee__firstname', 'employee__lastname', 'net_pay')
         ):
-            hid = p.employee.hub_id
+            hid = row['employee__hub_id']
             if hid not in top_payrolls_by_hub:
-                top_payrolls_by_hub[hid] = p
+                top_payrolls_by_hub[hid] = row
 
         for hub in hubs_qs:
-            top_payroll = top_payrolls_by_hub.get(hub.id)
-            if top_payroll:
+            top_row = top_payrolls_by_hub.get(hub.id)
+            if top_row:
+                full_name = f"{top_row['employee__firstname'] or ''} {top_row['employee__lastname'] or ''}".strip() or 'N/A'
                 highest_paid_employees.append({
                     'hub_name': hub.name,
-                    'employee_name': top_payroll.employee.full_name,
-                    'amount': float(top_payroll.net_pay),
+                    'employee_name': full_name,
+                    'amount': float(top_row['net_pay'] or 0),
                 })
             else:
                 highest_paid_employees.append({
@@ -4124,7 +4191,7 @@ class DashboardAnalyticsView(APIView):
         ]
         hub_total_pay.sort(key=lambda x: x['total_pay'], reverse=True)
 
-        return Response({
+        response_payload = {
             'attendance_trend': attendance_trend,
             'top_hubs_active': hub_active_counts,
             'awol_resign_blacklist': awol_resign_blacklist,
@@ -4145,7 +4212,9 @@ class DashboardAnalyticsView(APIView):
             'highest_paid_employees': highest_paid_employees,
             'hub_total_pay': hub_total_pay,
             'hub_employee_distribution': hub_employee_distribution,
-        })
+        }
+        cache.set(cache_key, response_payload, timeout=60)
+        return Response(response_payload)
 
 
 class TopEmployeesByHubView(APIView):

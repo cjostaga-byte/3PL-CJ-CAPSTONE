@@ -16,6 +16,7 @@ import { AttendanceHistoryScreen } from './AttendanceHistoryScreen';
 import { apiClient } from '@/api/apiService';
 import { LoadingSpinner } from '@/components/common';
 import { Skeleton } from '@/components/Skeleton';
+import LogoutButton from '@/components/LogoutButton';
 
 import { normalizeApiResponse } from '@/utils/apiResponseHandler';
 import {
@@ -25,7 +26,6 @@ import {
   FileText,
   User,
   Briefcase,
-  LogOut,
   Menu,
   Moon,
   Sun,
@@ -1373,16 +1373,13 @@ export const EmployeeDashboard = () => {
 
           {/* FOOTER */}
           <div className="p-4 border-t border-gray-200 dark:border-gray-700">
-            <button
-              onClick={() => {
-                logout();
+            <LogoutButton
+              variant="employee"
+              onLogout={async () => {
+                await logout();
                 navigate('/login');
               }}
-              className="w-full flex items-center justify-center gap-3 px-4 py-3 rounded-2xl bg-red-50 dark:bg-red-900/20 text-red-600 hover:bg-red-100 dark:hover:bg-red-900/30 transition-colors font-semibold text-sm"
-            >
-              <LogOut size={18} />
-              Logout
-            </button>
+            />
           </div>
         </aside>
 

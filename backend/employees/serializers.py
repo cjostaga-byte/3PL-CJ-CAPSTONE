@@ -321,6 +321,24 @@ class EmployeeDocumentSerializer(serializers.ModelSerializer):
 
 
 
+class EmployeeLiteSerializer(serializers.ModelSerializer):
+    """Ultra-lightweight serializer for lookup tables and dropdowns (no images/PII)."""
+
+    hub_name = serializers.CharField(source='hub.name', read_only=True)
+    full_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Employee
+        fields = [
+            'id', 'firstname', 'lastname', 'middle_initial', 'full_name',
+            'employee_id', 'jtp_code', 'position', 'role', 'status',
+            'employment_type', 'hub', 'hub_name', 'is_active', 'can_login',
+        ]
+
+    def get_full_name(self, obj):
+        return f"{obj.firstname} {obj.middle_initial} {obj.lastname}".strip()
+
+
 class EmployeeListSerializer(serializers.ModelSerializer):
     """Lightweight serializer for list endpoints — avoids nested attendance/documents."""
 
@@ -1143,10 +1161,31 @@ class LeaveRequestSerializer(serializers.ModelSerializer):
             request = self.context.get('request')
             items = []
             from .models import SavedImage
-            
-            # Prefer SavedImage (DB-persistent) URLs
-            saved_images = SavedImage.objects.filter(leave_attachment__leave_request=obj, image_type='leave_attachment')
-            if saved_images.exists():
+
+            # Check prefetched attachments -> saved_images first (0 extra queries, no BLOBs)
+            prefetched_atts = getattr(obj, '_prefetched_objects_cache', {}).get('attachments')
+            if prefetched_atts is not None:
+                prefetched_saved = []
+                for att in prefetched_atts:
+                    att_saved = getattr(att, '_prefetched_objects_cache', {}).get('saved_images')
+                    if att_saved is not None:
+                        prefetched_saved.extend([s for s in att_saved if s.image_type == 'leave_attachment'])
+                if prefetched_saved:
+                    seen = set()
+                    for si in prefetched_saved:
+                        filename = si.original_filename or f"file-{si.id}.jpg"
+                        url = absolute_media_url(request, f"/api/saved-images/{si.id}/{filename}")
+                        if url not in seen:
+                            seen.add(url)
+                            items.append(url)
+                    return items
+
+            # Fallback DB query (strictly deferring image_data binary BLOBs)
+            saved_images = SavedImage.objects.only('id', 'original_filename').filter(
+                leave_attachment__leave_request=obj,
+                image_type='leave_attachment',
+            )
+            if saved_images:
                 seen = set()
                 for si in saved_images:
                     filename = si.original_filename or f"file-{si.id}.jpg"
@@ -1225,12 +1264,18 @@ class EditRequestSerializer(serializers.ModelSerializer):
     def get_image_url(self, obj):
         try:
             request = self.context.get('request')
-            # 1. Try permanent DB-backed URL first
-            from .models import SavedImage
-            saved = SavedImage.objects.filter(edit_request=obj, image_type='edit_request').first()
-            if saved and saved.image_data:
-                return absolute_media_url(request, f"/api/saved-images/{saved.id}/")
-                
+            # 1. Check prefetched saved_images first (avoids N+1 queries and image_data BLOB loads)
+            prefetched = getattr(obj, '_prefetched_objects_cache', {}).get('saved_images')
+            if prefetched is not None:
+                for s in prefetched:
+                    if s.image_type == 'edit_request':
+                        return absolute_media_url(request, f"/api/saved-images/{s.id}/")
+            else:
+                from .models import SavedImage
+                saved = SavedImage.objects.only('id').filter(edit_request=obj, image_type='edit_request').first()
+                if saved:
+                    return absolute_media_url(request, f"/api/saved-images/{saved.id}/")
+
             # 2. Fallback to filesystem URL
             if obj.uploaded_files:
                 return absolute_media_url(request, obj.uploaded_files.url)
@@ -1253,18 +1298,26 @@ class LiveLocationSerializer(serializers.ModelSerializer):
     employee_id = serializers.CharField(source='employee.employee_id', read_only=True)
     role = serializers.CharField(source='employee.role', read_only=True)
     position = serializers.CharField(source='employee.position', read_only=True)
+    hub = serializers.IntegerField(source='employee.hub_id', read_only=True)
     hub_name = serializers.CharField(source='employee.hub.name', read_only=True)
     status = serializers.CharField(source='employee.status', read_only=True)
+    is_superuser = serializers.SerializerMethodField()
     distance_from_hub = serializers.SerializerMethodField()
     
     class Meta:
         model = LiveLocation
         fields = [
             'id', 'employee', 'employee_name', 'employee_id',
-            'role', 'position', 'hub_name', 'status',
-            'latitude', 'longitude',
+            'role', 'position', 'hub', 'hub_name', 'status',
+            'is_superuser', 'latitude', 'longitude',
             'timestamp', 'distance_from_hub'
         ]
+
+    def get_is_superuser(self, obj):
+        try:
+            return bool(obj.employee and obj.employee.user and obj.employee.user.is_superuser)
+        except Exception:
+            return False
     
     def get_distance_from_hub(self, obj):
         try:

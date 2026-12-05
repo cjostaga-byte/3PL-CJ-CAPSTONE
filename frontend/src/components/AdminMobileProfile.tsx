@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import {
   ChevronDown,
-  LogOut,
   Grid,
   MapPin,
   Users,
@@ -21,6 +20,7 @@ import {
 
 import { useAuth } from '@/hooks/useAuth';
 import { useTheme } from '@/context/ThemeContext';
+import LogoutButton from '@/components/LogoutButton';
 
 const iconMap: Record<string, any> = {
   '/admin': Grid,
@@ -298,13 +298,9 @@ function AdminMobileProfile() {
                       </div>
                     </button>
 
-                    <button
-                      onClick={handleLogout}
-                      className={`w-full px-4 py-3 flex items-center gap-3 ${isDarkMode ? 'text-white/80 hover:bg-red-500/10' : 'text-gray-700 hover:bg-gray-50' } transition-all duration-200`}
-                    >
-                      <LogOut className={`w-4 h-4 ${isDarkMode ? 'text-red-400' : 'text-gray-600'}`} />
-                      <span className="text-sm font-medium">Logout</span>
-                    </button>
+                    <div className="p-2">
+                      <LogoutButton onLogout={handleLogout} variant="menu" />
+                    </div>
 
                   </div>
                 )}

@@ -1,5 +1,6 @@
 import { useAuthStore } from '@/context/authStore';
 import { useCallback } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { authAPI } from '@/api/apiService';
 
 // One-time initial migration/sync from legacy localStorage keys to authStore if needed
@@ -40,6 +41,7 @@ export const useAuth = () => {
   const setToken = useAuthStore((s) => s.setToken);
   const setIsAuthenticated = useAuthStore((s) => s.setIsAuthenticated);
   const storeLogout = useAuthStore((s) => s.logout);
+  const queryClient = useQueryClient();
 
   const isHR = employee?.role?.toLowerCase() === 'hr';
   const isAdmin = employee?.role?.toLowerCase() === 'admin' || user?.role?.toLowerCase() === 'admin';
@@ -51,11 +53,12 @@ export const useAuth = () => {
     } catch {
       // proceed with local cleanup even if API call fails
     }
+    queryClient.clear();
     localStorage.removeItem('access_token');
     localStorage.removeItem('currentUser');
     localStorage.removeItem('currentEmployee');
     storeLogout();
-  }, [storeLogout]);
+  }, [storeLogout, queryClient]);
 
   return {
     user,

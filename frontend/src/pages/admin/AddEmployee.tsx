@@ -240,7 +240,7 @@ export const AddEmployee = ({ onCancel, onClose, onCreated }: AddEmployeeProps) 
   useEffect(() => {
     const loadMeta = async () => {
       try {
-        const response = await apiClient.get(`${API_ENDPOINTS.META}`);
+        const response = await apiClient.get(`${API_ENDPOINTS.META}?lite=1`);
         const json = response.data;
         if (Array.isArray(json.roles)) setRoles(json.roles);
         if (Array.isArray(json.positions) && json.positions.length > 0) {

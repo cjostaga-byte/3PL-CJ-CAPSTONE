@@ -1,11 +1,19 @@
 import { useState, useMemo, useEffect } from 'react';
 import { Card, Badge, LoadingSpinner, EmptyState } from '@/components/common';
 import { SkeletonDashboard, SkeletonTable } from '@/components/Skeleton';
-import { useGetEmployees, useGetHubs, useGetDashboardAnalytics } from '@/hooks/useQueries';
+import { useGetEmployees, useGetHubs, useGetDashboardAnalytics, useGetLiveLocations } from '@/hooks/useQueries';
 import { PieChart, Pie, Cell, ResponsiveContainer } from 'recharts';
 import { useAuth } from '@/hooks/useAuth';
 import { Search, X, User, Phone, Briefcase, Shield, Clock, Landmark, ChevronLeft, ChevronRight } from 'lucide-react';
 import { normalizeApiResponse } from '@/utils/apiResponseHandler';
+import {
+  getHubCoordinates,
+  getLiveLocationCoordinates,
+  isLiveLocationOnline,
+  getEmployeeRoleCategory,
+  getRoleMarkerVisuals,
+  HUB_MARKER_ICON,
+} from '@/utils/mapMarkers';
 import { MapContainer, TileLayer, Marker, Popup, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -41,76 +49,6 @@ const FitBoundsComponent = ({
   }, [map, mapHubs, getCoords]);
 
   return null;
-};
-
-const philippinesCityCoords: Record<
-  string,
-  [number, number]
-> = {
-  manila: [14.5995, 120.9842],
-  quezon: [14.6760, 121.0437],
-  makati: [14.5547, 121.0244],
-  pasig: [14.5764, 121.0851],
-  taguig: [14.5176, 121.0509],
-  cebu: [10.3157, 123.8854],
-  davao: [7.1907, 125.4553],
-  laguna: [14.1407, 121.4692],
-  batangas: [13.7565, 121.0583],
-  pampanga: [15.0794, 120.6200],
-  cavite: [14.2456, 120.8786],
-  bulacan: [14.7942, 120.8799],
-  rizal: [14.6037, 121.3084],
-  iloilo: [10.7202, 122.5621],
-  bacolod: [10.6765, 122.9509],
-  cagayan: [17.6132, 121.7269],
-  palawan: [9.8349, 118.7384],
-  albay: [13.1775, 123.5280],
-  leyte: [11.2449, 124.9912],
-};
-
-/**
- * GET ACCURATE COORDS
- */
-const getHubCoordinates = (
-  hub: any
-): [number, number] => {
-  /**
-   * PRIORITIZE REAL DATABASE COORDS
-   */
-  if (
-    hub.latitude &&
-    hub.longitude &&
-    !isNaN(hub.latitude) &&
-    !isNaN(hub.longitude)
-  ) {
-    return [
-      Number(hub.latitude),
-      Number(hub.longitude),
-    ];
-  }
-
-  /**
-   * FALLBACK TO CITY MATCHING
-   */
-  const city =
-    (
-      hub.city ||
-      hub.location ||
-      ''
-    ).toLowerCase();
-
-  for (const [key, coords] of Object.entries(
-    philippinesCityCoords
-  )) {
-    if (city.includes(key)) {
-      return coords;
-    }
-  }
-
-  /**
-   * DEFAULT PHILIPPINES CENTER
-   */
-  return [12.8797, 121.774];
 };
 
 
@@ -158,28 +96,8 @@ export const AdminDashboard = () => {
   const [showEmployeeModal, setShowEmployeeModal] = useState(false);
   const [employeesPage, setEmployeesPage] = useState(1);
 
-  const hubIcon = useMemo(
-    () =>
-      L.divIcon({
-        className: '',
-        html: `
-        <div
-          style="
-            width:18px;
-            height:18px;
-            background:#10b981;
-            border-radius:999px;
-            border:3px solid white;
-            box-shadow:
-              0 0 0 4px rgba(16,185,129,.25),
-              0 0 14px rgba(16,185,129,.85);
-          "
-        ></div>
-        `,
-        iconSize: [18, 18],
-      }),
-    []
-  );
+  const liveLocationsQuery = useGetLiveLocations();
+  const rawLiveLocations = normalizeApiResponse(liveLocationsQuery.data) || [];
 
   const formatSelectedEmployeeAddress = (emp: any) => {
     if (!emp) return 'N/A';
@@ -230,6 +148,22 @@ export const AdminDashboard = () => {
     }
     return rawHubs;
   }, [hubsQuery.data, isHR, managedHubIds]);
+
+  const onlineLiveLocations = useMemo(() => {
+    const seenKeys = new Set<string>();
+    return rawLiveLocations.filter((loc: any) => {
+      if (!isLiveLocationOnline(loc, 5)) return false;
+      if (isHR && managedHubIds && loc.hub && !managedHubIds.includes(loc.hub)) {
+        return false;
+      }
+      const key = String(loc.employee ?? loc.id ?? '');
+      if (key) {
+        if (seenKeys.has(key)) return false;
+        seenKeys.add(key);
+      }
+      return true;
+    });
+  }, [rawLiveLocations, isHR, managedHubIds]);
 
   const paginatedEmployees: any[] = normalizeApiResponse(employeesQuery.data) || [];
   const employees = paginatedEmployees;
@@ -549,7 +483,7 @@ export const AdminDashboard = () => {
             <Marker
               key={hub.id}
               position={[lat, lng]}
-              icon={hubIcon}
+              icon={HUB_MARKER_ICON}
             >
               <Popup>
                 <div className="p-1 min-w-[150px]">
@@ -568,7 +502,53 @@ export const AdminDashboard = () => {
             </Marker>
           );
         })}
+
+      {onlineLiveLocations.map((loc: any) => {
+        const coords = getLiveLocationCoordinates(loc);
+        if (!coords) return null;
+        const cat = getEmployeeRoleCategory(loc);
+        const { icon, dotClass, label } = getRoleMarkerVisuals(cat);
+
+        return (
+          <Marker key={`dash-live-${loc.id || loc.employee}`} position={coords} icon={icon}>
+            <Popup>
+              <div className="p-1 min-w-[150px]">
+                <div className="flex items-center gap-1.5 mb-1 border-b pb-1">
+                  <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${dotClass}`} />
+                  <p className="font-bold text-xs text-gray-900">{loc.employee_name || 'Online User'}</p>
+                </div>
+                <p className="text-[11px] text-gray-600">Role: {loc.position || label}</p>
+                {loc.hub_name && (
+                  <p className="text-[10px] text-gray-500 mt-0.5">{loc.hub_name}</p>
+                )}
+              </div>
+            </Popup>
+          </Marker>
+        );
+      })}
     </MapContainer>
+    <div className="absolute top-2.5 left-12 z-[1000] bg-white/95 dark:bg-[#0d1b2e]/95 backdrop-blur-md border border-gray-200 dark:border-white/10 rounded-xl px-2.5 py-1 shadow-md flex flex-wrap items-center gap-2.5">
+      <div className="flex items-center gap-1">
+        <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+        <span className="text-[10px] font-bold text-gray-700 dark:text-slate-200">Delivery Centers</span>
+      </div>
+      <div className="flex items-center gap-1">
+        <span className="w-2 h-2 rounded-full bg-blue-500 shrink-0" />
+        <span className="text-[10px] font-bold text-gray-700 dark:text-slate-200">Riders</span>
+      </div>
+      <div className="flex items-center gap-1">
+        <span className="w-2 h-2 rounded-full bg-orange-500 shrink-0" />
+        <span className="text-[10px] font-bold text-gray-700 dark:text-slate-200">Sorters</span>
+      </div>
+      <div className="flex items-center gap-1">
+        <span className="w-2 h-2 rounded-full bg-red-500 shrink-0" />
+        <span className="text-[10px] font-bold text-gray-700 dark:text-slate-200">Admin</span>
+      </div>
+      <div className="flex items-center gap-1">
+        <span className="w-2 h-2 rounded-full bg-slate-900 dark:bg-black shrink-0 border border-slate-400" />
+        <span className="text-[10px] font-bold text-gray-700 dark:text-slate-200">HR</span>
+      </div>
+    </div>
   </LazyViewport>
 </Card>
 

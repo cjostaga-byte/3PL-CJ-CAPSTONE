@@ -176,3 +176,73 @@ class PredictiveModelsTests(TestCase):
                 h['staffing_gap'],
             )
         self.assertTrue(len(risk['insights']) >= 2)
+
+    def test_optimized_endpoints_smoke(self):
+        from django.contrib.auth.models import User
+        from rest_framework.test import APIClient
+
+        admin_user = User.objects.create_superuser('testadmin', 'admin@example.com', 'pass12345')
+        client = APIClient()
+        client.force_authenticate(user=admin_user)
+
+        for url in (
+            '/api/employees/summary/',
+            '/api/employees/?lite=true',
+            '/api/meta/?lite=1',
+            '/api/dashboard-analytics/',
+            '/api/attendance/',
+            '/api/leave-requests/',
+            '/api/edit-requests/',
+        ):
+            resp = client.get(url)
+            self.assertEqual(resp.status_code, 200, f'Failed on {url}: {resp.content}')
+
+        lite_meta = client.get('/api/meta/?lite=1').json()
+        self.assertEqual(lite_meta['locations'], {})
+        lite_all = client.get('/api/employees/?lite=true').json()
+        self.assertEqual(len(lite_all), 13)
+        lite_emps = client.get('/api/employees/?lite=true&tab=current').json()
+        self.assertEqual(len(lite_emps), 11)
+        self.assertNotIn('tin', lite_emps[0])
+        self.assertIn('hub_name', lite_emps[0])
+
+    def test_live_locations_only_shows_online_users_and_clears_on_logout(self):
+        from datetime import timedelta
+        from django.contrib.auth.models import User
+        from django.utils import timezone
+        from rest_framework.test import APIClient
+        from .models import LiveLocation
+
+        online_user = User.objects.create_user('rider1', 'rider1@example.com', 'pass12345')
+        offline_user = User.objects.create_user('sorter1', 'sorter1@example.com', 'pass12345')
+
+        emp_online = Employee.objects.filter(status='Active').first()
+        emp_offline = Employee.objects.filter(status='Active').exclude(id=emp_online.id).first()
+        emp_online.user = online_user
+        emp_online.position = 'Rider'
+        emp_online.save()
+        emp_offline.user = offline_user
+        emp_offline.position = 'Sorter'
+        emp_offline.save()
+
+        loc_online = LiveLocation.objects.create(employee=emp_online, latitude=13.9372, longitude=121.6172)
+        loc_offline = LiveLocation.objects.create(employee=emp_offline, latitude=13.9277, longitude=121.4233)
+        stale_ts = timezone.now() - timedelta(minutes=12)
+        LiveLocation.objects.filter(id=loc_offline.id).update(timestamp=stale_ts)
+
+        admin_user = User.objects.create_superuser('mapadmin', 'mapadmin@example.com', 'pass12345')
+        client = APIClient()
+        client.force_authenticate(user=admin_user)
+
+        rows = client.get('/api/live-locations/').json()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['id'], loc_online.id)
+        self.assertEqual(rows[0]['position'], 'Rider')
+
+        # Logging out must immediately clear LiveLocation
+        emp_client = APIClient()
+        emp_client.force_authenticate(user=online_user)
+        self.assertEqual(emp_client.post('/api/logout/').status_code, 200)
+
+        rows_after = client.get('/api/live-locations/').json()
+        self.assertEqual(len(rows_after), 0)

@@ -236,13 +236,14 @@ function Heartbeat() {
       }
     };
 
-    send();
+    const initTimer = setTimeout(() => { send(); }, 2000);
     const id = setInterval(send, 45000);
     const onVisibilityChange = () => {
       if (!document.hidden) send();
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
+      clearTimeout(initTimer);
       clearInterval(id);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };

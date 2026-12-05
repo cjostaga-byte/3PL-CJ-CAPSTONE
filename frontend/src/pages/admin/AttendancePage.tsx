@@ -14,7 +14,6 @@ import { Download, Search, Clock, Upload } from 'lucide-react';
 import { normalizeApiResponse } from '@/utils/apiResponseHandler';
 import { attendanceAPI, manualAttendanceAPI } from '@/api/apiService';
 import { QUERY_KEYS } from '@/constants/api';
-import * as XLSX from 'xlsx';
 
 export const AttendancePage = () => {
   const { employee: authEmployee, isHR } = useAuth();
@@ -93,10 +92,10 @@ export const AttendancePage = () => {
 
 
   // Fetch automatic attendance and manual attendance separately to keep records isolated
-  const { data: autoAttendanceData, isLoading: autoAttendanceLoading } = useGetAttendance({ date: dateFilter });
-  const { data: manualAttendanceData, isLoading: manualAttendanceLoading } = useGetManualAttendance({ date: dateFilter });
+  const { data: autoAttendanceData, isLoading: autoAttendanceLoading, isError: autoAttendanceError } = useGetAttendance({ date: dateFilter });
+  const { data: manualAttendanceData, isLoading: manualAttendanceLoading, isError: manualAttendanceError } = useGetManualAttendance({ date: dateFilter });
   const { data: hubsData, isLoading: hubsLoading } = useGetHubs();
-  const { data: employeesData, isLoading: employeesLoading } = useGetEmployees({ tab: 'current' });
+  const { data: employeesData, isLoading: employeesLoading, isError: employeesError } = useGetEmployees({ tab: 'current', lite: 'true' });
 
   const autoAttendance = useMemo(() => normalizeApiResponse(autoAttendanceData), [autoAttendanceData]);
   const manualAttendance = useMemo(() => normalizeApiResponse(manualAttendanceData), [manualAttendanceData]);
@@ -107,6 +106,7 @@ export const AttendancePage = () => {
   }, [modeFilter, manualAttendance, autoAttendance]);
 
   const attendanceLoading = modeFilter === 'Manual' ? manualAttendanceLoading : autoAttendanceLoading;
+  const attendanceError = modeFilter === 'Manual' ? manualAttendanceError : autoAttendanceError;
   const rawHubs = normalizeApiResponse(hubsData);
   const rawEmployees = normalizeApiResponse(employeesData);
 
@@ -205,6 +205,8 @@ export const AttendancePage = () => {
       if (a.employee_name) attendanceMap.set(a.employee_name.toString().trim().toLowerCase(), a);
     });
 
+    const matchedRecordIds = new Set<any>();
+
     employees.forEach((emp: any) => {
       const hubName = emp.hub_name || 'Unknown Hub';
       
@@ -223,6 +225,10 @@ export const AttendancePage = () => {
         (emp.jtp_code ? attendanceMap.get(emp.jtp_code.toString().trim().toUpperCase()) : null) ||
         (emp.employee_id ? attendanceMap.get(emp.employee_id.toString().trim().toUpperCase()) : null) ||
         (emp.full_name ? attendanceMap.get(emp.full_name.toString().trim().toLowerCase()) : null);
+
+      if (existingRecord?.id) {
+        matchedRecordIds.add(existingRecord.id);
+      }
 
       const record = {
         ...(existingRecord || {}),
@@ -246,6 +252,25 @@ export const AttendancePage = () => {
 
       if (matchesSearch && matchesStatus) {
         grouped[hubName].push(record);
+      }
+    });
+
+    // Ensure any actual attendance records not matched in `employees` (e.g. resigned or fallback) still show
+    todaysAttendance.forEach((a: any) => {
+      if (a.id && matchedRecordIds.has(a.id)) return;
+      const hubName = a.hub_name || 'Unknown Hub';
+      if (hubFilter !== 'All' && hubName !== hubFilter && a.hub !== hubFilter) return;
+
+      const matchesSearch =
+        !searchTerm ||
+        a.employee_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        a.employee_id?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        a.jtp_code?.toLowerCase().includes(searchTerm.toLowerCase());
+      const matchesStatus = statusFilter === 'All' || a.status === statusFilter;
+
+      if (matchesSearch && matchesStatus) {
+        if (!grouped[hubName]) grouped[hubName] = [];
+        grouped[hubName].push(a);
       }
     });
     
@@ -316,13 +341,14 @@ export const AttendancePage = () => {
     window.URL.revokeObjectURL(url);
   };
 
-  const handleExportManual = (hubName: string) => {
+  const handleExportManual = async (hubName: string) => {
     const hubData = attendanceByHub[hubName];
     if (!hubData || hubData.length === 0) {
       toast.error('No employee records to export for this delivery center');
       return;
     }
 
+    const XLSX = await import('xlsx');
     const exportRows = hubData.map((record: any) => ({
       'Employee': record.employee_name || record.full_name || '',
       'ID Code': record.jtp_code || record.employee_id || '',
@@ -385,6 +411,7 @@ export const AttendancePage = () => {
     const loader = toast.loading('Importing attendance records...');
 
     try {
+      const XLSX = await import('xlsx');
       const data = await file.arrayBuffer();
       const workbook = XLSX.read(data, { type: 'array' });
       const sheetName = workbook.SheetNames[0];
@@ -713,8 +740,17 @@ export const AttendancePage = () => {
       </Card>
 
       {/* Attendance by Hub */}
-      {hubsLoading || (attendanceLoading && Object.keys(attendanceByHub).length === 0) ? (
+      {hubsLoading || ((attendanceLoading || employeesLoading) && Object.keys(attendanceByHub).length === 0) ? (
         <SkeletonTable rows={8} cols={6} />
+      ) : (attendanceError || employeesError) && Object.keys(attendanceByHub).length === 0 ? (
+        <Card>
+          <div className="py-12">
+            <EmptyState
+              title="Unable to load attendance"
+              description="There was a problem loading attendance records. Please refresh and try again."
+            />
+          </div>
+        </Card>
       ) : Object.keys(attendanceByHub).length > 0 ? (
         <div className={attendanceLoading ? 'opacity-70 transition-opacity' : ''}>
           {Object.entries(attendanceByHub).map(([hubName, records]) => (

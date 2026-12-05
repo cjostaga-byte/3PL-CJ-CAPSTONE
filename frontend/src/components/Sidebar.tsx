@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { ThemeToggle, useTheme } from '@/context/ThemeContext';
 import {
-  LogOut,
   Home,
   Users,
   MapPin,
@@ -18,6 +17,7 @@ import {
   Sparkles,
   CreditCard,
 } from 'lucide-react';
+import LogoutButton from '@/components/LogoutButton';
 import logo from '@/images/3pl4.png';
 
 interface SidebarProps {
@@ -327,13 +327,7 @@ onClick={() => {
               </div>
             </div>
 
-            <button
-              onClick={handleLogout}
-              className="w-full flex items-center gap-3 px-4 py-3 rounded-lg bg-white dark:bg-gray-900 text-red-600 dark:text-red-400 hover:bg-gray-50 dark:hover:bg-gray-800 border border-gray-100 dark:border-gray-700 transition-colors"
-            >
-              <LogOut size={20} />
-              <span className="font-medium">Logout</span>
-            </button>
+            <LogoutButton onLogout={handleLogout} variant="sidebar" />
           </div>
         </div>
       </aside>

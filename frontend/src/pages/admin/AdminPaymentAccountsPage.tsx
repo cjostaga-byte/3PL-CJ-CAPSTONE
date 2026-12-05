@@ -80,8 +80,8 @@ export const AdminPaymentAccountsPage = () => {
   const { data, isLoading } = useGetPaymentAccounts(
     typeFilter !== 'All' ? { account_type: typeFilter } : undefined
   );
-  // Only fetch full employee list when the Add/Edit form modal is actually open
-  const { data: empData } = useGetEmployees(undefined, { enabled: showForm });
+  // Only fetch lightweight employee list when the Add/Edit form modal is actually open
+  const { data: empData } = useGetEmployees({ lite: 'true' }, { enabled: showForm });
   const createMutation = useCreatePaymentAccount();
   const updateMutation = useUpdatePaymentAccount();
   const deleteMutation = useDeletePaymentAccount();
