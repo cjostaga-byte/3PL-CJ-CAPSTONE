@@ -945,16 +945,24 @@ export const AdminHubsPage = () => {
 
   useEffect(() => {
     if (!navigator.geolocation) return;
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        const { latitude, longitude } = position.coords;
-        if (isWithinPhilippines(latitude, longitude)) {
-          setUserLocation([latitude, longitude]);
-        }
-      },
-      () => {},
-      { enableHighAccuracy: true, maximumAge: 15000, timeout: 10000 }
-    );
+    if (navigator.permissions?.query) {
+      navigator.permissions
+        .query({ name: 'geolocation' })
+        .then((status) => {
+          if (status.state !== 'granted') return;
+          navigator.geolocation.getCurrentPosition(
+            (position) => {
+              const { latitude, longitude } = position.coords;
+              if (isWithinPhilippines(latitude, longitude)) {
+                setUserLocation([latitude, longitude]);
+              }
+            },
+            () => {},
+            { enableHighAccuracy: true, maximumAge: 15000, timeout: 10000 }
+          );
+        })
+        .catch(() => {});
+    }
   }, []);
 
   // ======================================

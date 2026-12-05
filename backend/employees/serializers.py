@@ -561,6 +561,17 @@ class EmployeeCreateSerializer(serializers.ModelSerializer):
 
         return super().to_internal_value(mutable_data)
 
+    def validate_username(self, value):
+        if value:
+            cleaned = value.strip()
+            qs = User.objects.filter(username__iexact=cleaned)
+            if self.instance and getattr(self.instance, 'user_id', None):
+                qs = qs.exclude(pk=self.instance.user_id)
+            if qs.exists():
+                raise serializers.ValidationError("Username is already taken. Please choose another.")
+            return cleaned
+        return value
+
     def validate_phone_number(self, value):
         if value:
             digits = re.sub(r'\D', '', str(value))
@@ -615,30 +626,30 @@ class EmployeeCreateSerializer(serializers.ModelSerializer):
         return data
     
     def create(self, validated_data):
-        print("VALIDATED DATA:", validated_data)
         username = validated_data.pop('username', None)
         password = validated_data.pop('password', None)
         hr_perms_data = validated_data.pop('hr_permissions', None)
         role = validated_data.get('role', 'Employee')
         is_staff = role in ['HR', 'Admin']
 
-        # Auto-generate employee_id if missing/empty
-        validated_data['employee_id'] = validated_data.get('employee_id') or validated_data.get('jtp_code') or f'EMP{int(time.time())}'
+        # Auto-generate employee_id if missing/empty (respect 20-char column limit)
+        raw_emp_id = validated_data.get('employee_id') or validated_data.get('jtp_code') or f'EMP{int(time.time())}'
+        validated_data['employee_id'] = str(raw_emp_id)[:20]
 
         with transaction.atomic():
             employee = Employee.objects.create(**validated_data)
 
             if password:
                 if not username:
-                    username = validated_data.get('jtp_code') or validated_data.get('employee_id')
-
-                if not username:
-                    base_username = slugify(f"{employee.firstname}-{employee.lastname}") or 'user'
+                    base_username = validated_data.get('jtp_code') or validated_data.get('employee_id') or slugify(f"{employee.firstname}-{employee.lastname}") or 'user'
                     username = base_username
                     count = 1
-                    while User.objects.filter(username=username).exists():
+                    while User.objects.filter(username__iexact=username).exists():
                         username = f"{base_username}{count}"
                         count += 1
+
+                if User.objects.filter(username__iexact=username).exists():
+                    raise serializers.ValidationError({'username': 'Username is already taken. Please choose another.'})
 
                 user = User.objects.create_user(
                     username=username,

@@ -11,6 +11,12 @@ export const LiveLocationTracker = () => {
   useEffect(() => {
     if (!isAuthenticated || !navigator.geolocation) return;
 
+    let watchId: number | null = null;
+    let intervalId: ReturnType<typeof setInterval> | null = null;
+    let permStatus: PermissionStatus | null = null;
+    let gestureAttached = false;
+    let disposed = false;
+
     const sendLocation = (latitude: number, longitude: number) => {
       // Do not send if tab is hidden in background or outside valid Philippines bounds
       if (typeof document !== 'undefined' && document.hidden) return;
@@ -56,28 +62,71 @@ export const LiveLocationTracker = () => {
       );
     };
 
-    // 1. Defer initial GPS send slightly so login / initial route data fetches complete first
-    const initTimer = setTimeout(fetchAccuratePosition, 2500);
-
-    // 2. Watch position with high accuracy first
-    const watchId = navigator.geolocation.watchPosition(
-      (pos) => {
-        sendLocation(pos.coords.latitude, pos.coords.longitude);
-      },
-      () => {},
-      { enableHighAccuracy: true, maximumAge: 15000, timeout: 15000 }
-    );
-
-    // 3. Periodic fallback interval (every 60 seconds)
-    const intervalId = setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return;
+    const startTracking = () => {
+      if (disposed || watchId !== null) return;
       fetchAccuratePosition();
-    }, 60000);
+
+      watchId = navigator.geolocation.watchPosition(
+        (pos) => {
+          sendLocation(pos.coords.latitude, pos.coords.longitude);
+        },
+        () => {},
+        { enableHighAccuracy: true, maximumAge: 15000, timeout: 15000 }
+      );
+
+      intervalId = setInterval(() => {
+        if (typeof document !== 'undefined' && document.hidden) return;
+        fetchAccuratePosition();
+      }, 60000);
+    };
+
+    const onFirstGesture = () => {
+      gestureAttached = false;
+      window.removeEventListener('pointerdown', onFirstGesture);
+      window.removeEventListener('keydown', onFirstGesture);
+      startTracking();
+    };
+
+    const attachGestureTrigger = () => {
+      if (gestureAttached || disposed) return;
+      gestureAttached = true;
+      window.addEventListener('pointerdown', onFirstGesture, { once: true, passive: true });
+      window.addEventListener('keydown', onFirstGesture, { once: true, passive: true });
+    };
+
+    if (navigator.permissions?.query) {
+      navigator.permissions
+        .query({ name: 'geolocation' })
+        .then((status) => {
+          if (disposed) return;
+          permStatus = status;
+          if (status.state === 'granted') {
+            startTracking();
+          } else if (status.state === 'prompt') {
+            attachGestureTrigger();
+          }
+          status.onchange = () => {
+            if (!disposed && status.state === 'granted') {
+              startTracking();
+            }
+          };
+        })
+        .catch(() => {
+          attachGestureTrigger();
+        });
+    } else {
+      attachGestureTrigger();
+    }
 
     return () => {
-      clearTimeout(initTimer);
-      navigator.geolocation.clearWatch(watchId);
-      clearInterval(intervalId);
+      disposed = true;
+      if (gestureAttached) {
+        window.removeEventListener('pointerdown', onFirstGesture);
+        window.removeEventListener('keydown', onFirstGesture);
+      }
+      if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+      if (intervalId !== null) clearInterval(intervalId);
+      if (permStatus) permStatus.onchange = null;
     };
   }, [isAuthenticated, employee]);
 

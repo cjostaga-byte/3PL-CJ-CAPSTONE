@@ -323,10 +323,10 @@ class EmployeeViewSet(viewsets.ModelViewSet):
             ActivityLog.objects.create(
                 user=request.user,
                 employee=employee,
-                role=getattr(request.user, 'employee', None).role if hasattr(request.user, 'employee') else 'Admin',
+                role=_request_actor_role(request),
                 action='create_employee',
                 details=f'Created new employee: {employee.full_name}',
-                ip_address=self.get_client_ip(request)
+                ip_address=_client_ip(request),
             )
         except Employee.DoesNotExist:
             pass

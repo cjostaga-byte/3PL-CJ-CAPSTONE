@@ -246,3 +246,31 @@ class PredictiveModelsTests(TestCase):
 
         rows_after = client.get('/api/live-locations/').json()
         self.assertEqual(len(rows_after), 0)
+
+    def test_create_employee_duplicate_username_returns_400_not_500(self):
+        from django.contrib.auth.models import User
+        from rest_framework.test import APIClient
+
+        admin_user = User.objects.create_superuser('addempadmin', 'addemp@example.com', 'pass12345')
+        User.objects.create_user('takenuser', 'taken@example.com', 'pass12345')
+
+        client = APIClient()
+        client.force_authenticate(user=admin_user)
+
+        resp = client.post(
+            '/api/employees/',
+            {
+                'username': 'takenuser',
+                'firstName': 'Juan',
+                'lastName': 'Dela Cruz',
+                'position': 'Rider',
+                'employmentType': 'Full-time',
+                'status': 'Active',
+                'role': 'Employee',
+                'employeeId': 'EMP-DUPTEST-1',
+                'password': 'pass12345',
+            },
+            format='multipart',
+        )
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn('username', resp.json())
