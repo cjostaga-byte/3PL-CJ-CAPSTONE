@@ -1,8 +1,7 @@
 import { useState, useMemo, useEffect } from 'react';
-import { Card, Badge, LoadingSpinner, EmptyState } from '@/components/common';
+import { Card, Badge, EmptyState } from '@/components/common';
 import { SkeletonDashboard, SkeletonTable } from '@/components/Skeleton';
 import { useGetEmployees, useGetHubs, useGetDashboardAnalytics, useGetLiveLocations } from '@/hooks/useQueries';
-import { PieChart, Pie, Cell, ResponsiveContainer } from 'recharts';
 import { useAuth } from '@/hooks/useAuth';
 import { Search, X, User, Phone, Briefcase, Shield, Clock, Landmark, ChevronLeft, ChevronRight } from 'lucide-react';
 import { normalizeApiResponse } from '@/utils/apiResponseHandler';
@@ -62,32 +61,9 @@ const FitBoundsComponent = ({
 
 
 
-const STATUS_COLORS: Record<string, string> = {
-  'Active': '#22C55E',      
-  'AWOL': '#F97316',        
-  'Blacklist': '#EF4444',   
-  'Resign': '#9CA3AF',      
-};
-
-const EMPLOYMENT_TYPE_COLORS: Record<string, string> = {
-  'Full-time': '#1E40AF',
-  'Full time': '#1E40AF',
-  OCW: '#3B82F6',
-};
-
-// Tailwind class fallbacks for colors (avoid inline styles)
-const STATUS_TW_CLASSES: Record<string, string> = {
-  'Active': 'text-green-500',
-  'AWOL': 'text-orange-500',
-  'Blacklist': 'text-red-500',
-  'Resign': 'text-gray-400',
-};
-
-// (STATUS_BG_TW_CLASSES removed — not used)
-
 export const AdminDashboard = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const { employee, isHR, isAdmin, canEditEmployeeInfo } = useAuth();
+  const { employee, isHR } = useAuth();
   const [searchTerm, setSearchTerm] = useState('');
   const [searchHubTerm, setSearchHubTerm] = useState('');
   const [hubFilter] = useState<number | null>(null);

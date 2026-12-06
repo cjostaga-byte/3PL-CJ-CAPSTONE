@@ -158,7 +158,6 @@ class AttendanceSerializer(serializers.ModelSerializer):
         cache_attr = f'_cached_saved_{image_type}'
         if hasattr(obj, cache_attr):
             return getattr(obj, cache_attr)
-        from .models import SavedImage
         saved = SavedImage.objects.only('id', 'image_type', 'attendance_id').filter(attendance=obj, image_type=image_type).first()
         setattr(obj, cache_attr, saved)
         return saved
@@ -666,7 +665,7 @@ class EmployeeCreateSerializer(serializers.ModelSerializer):
                 access_type = hr_perms_data.get('access_type', 'Single')
                 managed_hubs_ids = hr_perms_data.get('managed_hubs', [])
                 
-                hr_perm, created = HRPermission.objects.get_or_create(hr_employee=employee)
+                hr_perm, _ = HRPermission.objects.get_or_create(hr_employee=employee)
                 hr_perm.access_type = access_type
                 hr_perm.save()
                 
@@ -820,7 +819,6 @@ class PayrollSerializer(serializers.ModelSerializer):
                     url = absolute_media_url(self.context.get('request'), f"/api/saved-images/{s.id}/")
                     break
         else:
-            from .models import SavedImage
             saved = obj.employee.saved_images.only('id', 'image_type', 'employee_id').filter(image_type='profile').order_by('-id').first()
             if saved:
                 url = absolute_media_url(self.context.get('request'), f"/api/saved-images/{saved.id}/")
@@ -893,7 +891,6 @@ class PayrollSerializer(serializers.ModelSerializer):
 
     def _resolve_gov_rates(self, obj):
         """Return dict of percents for sss/philhealth/pagibig (floats)."""
-        from django.conf import settings
         FALLBACK = {'sss': 4.5, 'philhealth': 2.75, 'pagibig': 1.0}
         try:
             hub = getattr(obj.employee, 'hub', None)
@@ -1006,7 +1003,6 @@ class PayrollSerializer(serializers.ModelSerializer):
                 if s.image_type == 'payslip' and (not p_str or p_str in (s.description or '')):
                     return absolute_media_url(self.context.get('request'), f"/api/saved-images/{s.id}/")
         else:
-            from .models import SavedImage
             saved = SavedImage.objects.only('id', 'image_type', 'employee_id').filter(
                 employee=obj.employee,
                 image_type='payslip'
@@ -1171,7 +1167,6 @@ class LeaveRequestSerializer(serializers.ModelSerializer):
         try:
             request = self.context.get('request')
             items = []
-            from .models import SavedImage
 
             # Check prefetched attachments -> saved_images first (0 extra queries, no BLOBs)
             prefetched_atts = getattr(obj, '_prefetched_objects_cache', {}).get('attachments')
@@ -1263,7 +1258,7 @@ class EditRequestSerializer(serializers.ModelSerializer):
     def get_employee_name(self, obj):
         try:
             return f"{obj.employee.firstname} {obj.employee.lastname}"
-        except:
+        except Exception:
             return "N/A"
 
     def get_changes_preview(self, obj):
@@ -1282,7 +1277,6 @@ class EditRequestSerializer(serializers.ModelSerializer):
                     if s.image_type == 'edit_request':
                         return absolute_media_url(request, f"/api/saved-images/{s.id}/")
             else:
-                from .models import SavedImage
                 saved = SavedImage.objects.only('id').filter(edit_request=obj, image_type='edit_request').first()
                 if saved:
                     return absolute_media_url(request, f"/api/saved-images/{saved.id}/")
@@ -1342,7 +1336,7 @@ class LiveLocationSerializer(serializers.ModelSerializer):
                 c = 2 * atan2(sqrt(a), sqrt(1-a))
                 distance = 6371 * c
                 return round(distance, 1)
-        except:
+        except Exception:
             pass
         return None
 
@@ -1439,14 +1433,14 @@ class SavedImageSerializer(serializers.ModelSerializer):
     def get_employee_name(self, obj):
         try:
             return f"{obj.employee.firstname} {obj.employee.lastname}"
-        except:
+        except Exception:
             return "Unknown"
     
     def get_image_url(self, obj):
         try:
             if obj.image:
                 return absolute_media_url(self.context.get('request'), obj.image.url)
-        except:
+        except Exception:
             pass
         return None
 
@@ -1470,7 +1464,7 @@ class PaymentAccountSerializer(serializers.ModelSerializer):
         try:
             if obj.employee:
                 return obj.employee.full_name
-        except:
+        except Exception:
             pass
         return obj.account_name or "N/A"
 
@@ -1478,7 +1472,7 @@ class PaymentAccountSerializer(serializers.ModelSerializer):
         try:
             if obj.employee:
                 return obj.employee.jtp_code or "—"
-        except:
+        except Exception:
             pass
         return "—"
 
@@ -1486,7 +1480,7 @@ class PaymentAccountSerializer(serializers.ModelSerializer):
         try:
             if obj.qr_code:
                 return absolute_media_url(self.context.get('request'), obj.qr_code.url)
-        except:
+        except Exception:
             pass
         return None
 

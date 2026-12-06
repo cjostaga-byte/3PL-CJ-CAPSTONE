@@ -14,7 +14,6 @@ import { AttachmentPreviewModal } from '@/components/AttachmentPreviewModal';
 import EmployeeAttendanceAnalytics from '@/components/EmployeeAttendanceAnalytics';
 import { AttendanceHistoryScreen } from './AttendanceHistoryScreen';
 import { apiClient } from '@/api/apiService';
-import { LoadingSpinner } from '@/components/common';
 import { Skeleton } from '@/components/Skeleton';
 import LogoutButton from '@/components/LogoutButton';
 
@@ -163,7 +162,6 @@ export const EmployeeDashboard = () => {
   const { success: toastSuccess, error: toastError } = useToast();
   const { isDarkMode, toggleDarkMode } = useTheme();
   const darkMode = isDarkMode;
-  const setDarkMode = () => toggleDarkMode();
 
   /* ===================================
      LEAVE HISTORY DATA FETCH
@@ -380,7 +378,7 @@ export const EmployeeDashboard = () => {
          PAYROLL
       =================================== */
 
-      case 'payroll':
+      case 'payroll': {
         // Build merged chart data: per-payslip net_pay + avg per 15-day half, keyed by period label
         const payrollChartData = (() => {
           const monthNames = ['January','February','March','April','May','June','July','August','September','October','November','December'];
@@ -501,6 +499,7 @@ export const EmployeeDashboard = () => {
             })()}
           </div>
         );
+      }
 
       /* ===================================
          DOCUMENTS

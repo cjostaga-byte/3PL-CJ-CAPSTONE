@@ -6,7 +6,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { employeeAPI } from '@/api/apiService';
 
 // Components
-import { Layout, LoadingSpinner } from '@/components/common';
+import { Layout } from '@/components/common';
 import { SkeletonDashboard } from '@/components/Skeleton';
 import { ThemeProvider } from '@/context/ThemeContext';
 import BottomNavigation from '@/components/BottomNavigation';

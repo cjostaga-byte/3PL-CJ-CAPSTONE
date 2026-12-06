@@ -4,7 +4,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useQuery } from '@tanstack/react-query';
 import { editRequestAPI } from '@/api/apiService';
 import { useApproveEditRequest, useRejectEditRequest } from '@/hooks/useQueries';
-import { Card, LoadingSpinner, Button } from '@/components/common';
+import { Card, Button } from '@/components/common';
 import { Skeleton } from '@/components/Skeleton';
 import { Sidebar } from '@/components/Sidebar';
 import AdminMobileProfile from '@/components/AdminMobileProfile';

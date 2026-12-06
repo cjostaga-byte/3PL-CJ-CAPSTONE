@@ -1,5 +1,5 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
-import { Camera, X, RefreshCw, CheckCircle, ChevronLeft, ChevronRight, ScanLine, ZoomIn, Building, Car, Shield, HeartPulse, CreditCard, Hash } from 'lucide-react';
+import { Camera, X, RefreshCw, CheckCircle, ChevronRight, ScanLine, Building, Car, Shield, HeartPulse, CreditCard, Hash } from 'lucide-react';
 import { Button } from '@/components/common';
 import { useToast } from '@/hooks/useToast';
 
@@ -47,8 +47,6 @@ export const IDScanner = ({ initialCategoryKey = 'license', onScanComplete, onCl
   const [step, setStep] = useState<ScanStep>('intro');
   const [front, setFront] = useState<CapturedSide | null>(null);
   const [back, setBack] = useState<CapturedSide | null>(null);
-  const [cameraReady, setCameraReady] = useState(false);
-  const [hasPermission, setHasPermission] = useState<boolean | null>(null);
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
 
   const selectedTypeObj = PHILIPPINE_ID_TYPES.find((t) => t.key === selectedIdType) || PHILIPPINE_ID_TYPES[0];
@@ -58,7 +56,6 @@ export const IDScanner = ({ initialCategoryKey = 'license', onScanComplete, onCl
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
     }
-    setCameraReady(false);
   }, []);
 
   const startCamera = useCallback(async () => {
@@ -71,11 +68,8 @@ export const IDScanner = ({ initialCategoryKey = 'license', onScanComplete, onCl
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
         videoRef.current.play();
-        setCameraReady(true);
       }
-      setHasPermission(true);
     } catch {
-      setHasPermission(false);
       error('Camera access denied. Please allow camera permissions.');
     }
   }, [facingMode, stopCamera, error]);

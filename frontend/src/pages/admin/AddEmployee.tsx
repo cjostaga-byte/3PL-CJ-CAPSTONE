@@ -174,7 +174,7 @@ function StepIndicator({ step }: { step: number }) {
 /* ════════════════════════════════════════════════════════════════════ */
 export const AddEmployee = ({ onCancel, onClose, onCreated }: AddEmployeeProps) => {
   const queryClient = useQueryClient();
-  const { user: currentUser, employee: currentEmployee } = useAuth();
+  const { employee: currentEmployee } = useAuth();
   const currentUserRole = currentEmployee?.role || 'Admin';
 
   const [formState, setFormState] = useState<EmployeeFormState>(initialFormState);

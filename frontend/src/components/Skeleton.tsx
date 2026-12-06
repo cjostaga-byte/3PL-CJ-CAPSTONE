@@ -70,7 +70,7 @@ export const SkeletonTable: React.FC<{ rows?: number; cols?: number }> = ({ rows
 /**
  * Chart Skeleton
  */
-export const SkeletonChart: React.FC<{ title?: string; height?: string }> = ({ title = 'Chart Loading', height = 'h-72' }) => {
+export const SkeletonChart: React.FC<{ title?: string; height?: string }> = ({ height = 'h-72' }) => {
   return (
     <div className="bg-white dark:bg-[#0F172A] border border-gray-200 dark:border-slate-800 rounded-xl p-5 space-y-4 w-full">
       <div className="flex justify-between items-center">

@@ -2,10 +2,10 @@ import React, { useState } from 'react';
 import { Card, Badge } from '@/components/common';
 import {
   PieChart, Pie, Cell, ResponsiveContainer,
-  LineChart, Line, BarChart, Bar, AreaChart, Area,
+  Line, BarChart, Bar, AreaChart, Area,
   XAxis, YAxis, CartesianGrid, Tooltip, Legend,
 } from 'recharts';
-import { Users, Wifi, TrendingUp, Calendar, ShieldAlert, Building2, AlertTriangle, ChevronDown, Clock, UserCheck, Activity } from 'lucide-react';
+import { Users, Wifi, TrendingUp, Calendar, ShieldAlert, Building2, AlertTriangle, ChevronDown, UserCheck } from 'lucide-react';
 import { useGetDashboardAnalytics, useGetTopEmployeesByHub, useGetHubs, useGetOnlineEmployees } from '@/hooks/useQueries';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
@@ -211,7 +211,6 @@ const TopEmployeesCard = () => {
 export const AdminDashboardOverview = () => {
   const { data, isLoading, isError } = useGetDashboardAnalytics();
   const { data: onlineData, isLoading: onlineLoading } = useGetOnlineEmployees();
-  const { data: hubsData } = useGetHubs();
   const navigate = useNavigate();
   const { isHR } = useAuth();
   const basePath = isHR ? '/hr' : '/admin';

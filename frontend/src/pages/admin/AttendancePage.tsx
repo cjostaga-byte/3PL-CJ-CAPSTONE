@@ -5,8 +5,8 @@ import Sidebar from '@/components/Sidebar';
 import AdminMobileProfile from '@/components/AdminMobileProfile';
 
 
-import { Card, Badge, LoadingSpinner, EmptyState } from '@/components/common';
-import { SkeletonTable, SkeletonStatCard } from '@/components/Skeleton';
+import { Card, Badge, EmptyState } from '@/components/common';
+import { SkeletonTable } from '@/components/Skeleton';
 import { useGetAttendance, useGetManualAttendance, useGetHubs, useGetEmployees, useApproveAttendance, useDisapproveAttendance } from '@/hooks/useQueries';
 import { useAuth } from '@/hooks/useAuth';
 import { useToast } from '@/hooks/useToast';

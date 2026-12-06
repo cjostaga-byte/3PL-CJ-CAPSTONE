@@ -2,8 +2,6 @@ import { useEffect, useMemo, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { 
   ArrowLeft, 
-  Calendar, 
-  Download, 
   Search, 
   Eye, 
   Clock, 
@@ -18,14 +16,11 @@ import { useAuth } from '@/hooks/useAuth';
 import { useGetAttendance, useGetAttendanceSummary, useGetEmployee } from '@/hooks/useQueries';
 import { normalizeApiResponse } from '@/utils/apiResponseHandler';
 import { ImageViewer } from '@/components/ImageViewer';
-import { apiUrl } from '@/constants/api';
-import { useToast } from '@/hooks/useToast';
 
 export const AdminEmployeeAttendanceHistoryPage = () => {
   const { id } = useParams();
   const navigate = useNavigate();
   const { isHR, isAdmin } = useAuth();
-  const { success, error: toastError } = useToast();
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [range, setRange] = useState<'this_month' | 'this_week' | 'last_week' | 'last_month' | 'custom'>('this_month');
@@ -34,7 +29,6 @@ export const AdminEmployeeAttendanceHistoryPage = () => {
   const [customEnd, setCustomEnd] = useState('');
   const [search, setSearch] = useState('');
   const [previewSrc, setPreviewSrc] = useState<string | string[] | null>(null);
-  const [selectedAttendance, setSelectedAttendance] = useState<any | null>(null);
 
   const basePath = window.location.pathname.startsWith('/hr') ? '/hr' : '/admin';
 
@@ -133,35 +127,6 @@ export const AdminEmployeeAttendanceHistoryPage = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [previewSrc]);
 
-  const handleApproveAttendance = async (attendanceId?: number) => {
-    if (!attendanceId) return;
-    try {
-      const res = await fetch(apiUrl(`attendance/${attendanceId}/approve/`), { method: 'POST', headers: { Authorization: `Bearer ${localStorage.getItem('access_token')}`, 'Content-Type': 'application/json' } });
-      if (!res.ok) throw new Error('Failed to approve');
-      success('Attendance approved');
-      attendanceQuery.refetch();
-      summaryQuery.refetch();
-    } catch (err) {
-      toastError('Failed to approve attendance');
-      console.error(err);
-    }
-  };
-
-  const handleDisapproveAttendance = async (attendanceId?: number) => {
-    if (!attendanceId) return;
-    if (!window.confirm('Disapprove this attendance and remove recorded hours? This will clear clock in/out for the day.')) return;
-    try {
-      const res = await fetch(apiUrl(`attendance/${attendanceId}/disapprove/`), { method: 'POST', headers: { Authorization: `Bearer ${localStorage.getItem('access_token')}`, 'Content-Type': 'application/json' } });
-      if (!res.ok) throw new Error('Failed to disapprove');
-      success('Attendance disapproved and hours removed');
-      attendanceQuery.refetch();
-      summaryQuery.refetch();
-    } catch (err) {
-      toastError('Failed to disapprove attendance');
-      console.error(err);
-    }
-  };
-
   const getStatusBadge = (recStatus: string) => {
     switch (recStatus) {
       case 'Present':
@@ -193,13 +158,6 @@ export const AdminEmployeeAttendanceHistoryPage = () => {
           </span>
         );
     }
-  };
-
-  const getEmployeeName = () => {
-    if (attendance.length > 0) {
-      return attendance[0].employee_name || attendance[0].full_name || 'Staff Member';
-    }
-    return 'Employee';
   };
 
   const getEmployeeInfo = () => {

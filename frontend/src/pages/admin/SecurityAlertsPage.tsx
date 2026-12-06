@@ -1,9 +1,8 @@
 import { useState, useMemo } from 'react';
-import { Card, Badge, LoadingSpinner, EmptyState } from '@/components/common';
+import { Card, Badge, EmptyState } from '@/components/common';
 import { SkeletonTable } from '@/components/Skeleton';
-import { AlertTriangle, Search, Filter, Clock, Shield, CheckCircle, X, Trash2 } from 'lucide-react';
-import { useGetSecurityAlerts, useClearAllSecurityAlerts } from '@/hooks/useQueries';
-import { useToast } from '@/hooks/useToast';
+import { AlertTriangle, Search, Filter, Clock, Shield, CheckCircle, X } from 'lucide-react';
+import { useGetSecurityAlerts } from '@/hooks/useQueries';
 import { normalizeApiResponse } from '@/utils/apiResponseHandler';
 import { formatDistanceToNow } from 'date-fns';
 import { Sidebar } from '@/components/Sidebar';
@@ -19,20 +18,7 @@ export const SecurityAlertsPage = () => {
   const itemsPerPage = 15;
 
   const { data, isLoading } = useGetSecurityAlerts();
-  const clearAllMutation = useClearAllSecurityAlerts();
-  const { success, error: toastError } = useToast();
   const alerts = normalizeApiResponse(data) || [];
-
-  const handleClearAll = async () => {
-    if (window.confirm('Are you sure you want to clear all security alerts? This action cannot be undone.')) {
-      try {
-        await clearAllMutation.mutateAsync();
-        success('All security alerts cleared successfully.');
-      } catch (err) {
-        toastError('Failed to clear security alerts.');
-      }
-    }
-  };
 
   // Filter alerts
   const filteredAlerts = useMemo(() => {

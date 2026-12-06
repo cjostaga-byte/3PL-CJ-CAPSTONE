@@ -1,6 +1,5 @@
 from django.core.management.base import BaseCommand
 from employees.models import Hub
-from decimal import Decimal
 
 class Command(BaseCommand):
     help = 'Seed J&T Quezon hubs with accurate coordinates'

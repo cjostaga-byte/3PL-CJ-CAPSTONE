@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect } from 'react';
-import { Card, Badge, LoadingSpinner, EmptyState } from '@/components/common';
+import { Card, Badge, EmptyState } from '@/components/common';
 import { SkeletonTable } from '@/components/Skeleton';
 import { EmployeeAccessControlModal } from '@/components/EmployeeAccessControlModal';
 import { useGetEmployees, useGetEmployeeSummary, useGetHubs } from '@/hooks/useQueries';

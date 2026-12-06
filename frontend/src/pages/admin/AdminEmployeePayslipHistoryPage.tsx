@@ -1,12 +1,11 @@
 import { useState } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
-import { Card, Badge, LoadingSpinner, EmptyState } from '@/components/common';
+import { Card, Badge, EmptyState } from '@/components/common';
 import { SkeletonTable } from '@/components/Skeleton';
 import { Sidebar } from '@/components/Sidebar';
 import { PayslipDetailModal } from '@/components/PayslipDetailModal';
 import { useGetPayroll, useGetEmployee } from '@/hooks/useQueries';
-import { ArrowLeft, FileText, Calendar } from 'lucide-react';
-import { useAuth } from '@/hooks/useAuth';
+import { FileText, Calendar } from 'lucide-react';
 import { normalizeApiResponse } from '@/utils/apiResponseHandler';
 
 const formatPayslipPeriod = (start?: string, end?: string) => {
@@ -25,7 +24,6 @@ export const AdminEmployeePayslipHistoryPage = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const location = useLocation();
-  const { isAdmin } = useAuth();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [selectedPayslip, setSelectedPayslip] = useState<any>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);

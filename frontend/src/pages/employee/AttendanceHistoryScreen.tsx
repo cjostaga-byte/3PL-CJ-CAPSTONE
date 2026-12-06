@@ -142,16 +142,6 @@ export const AttendanceHistoryScreen = ({ isEmbedded = false }: { isEmbedded?: b
     }
   };
 
-  const formatTime = (isoString?: string | null) => {
-    if (!isoString) return '--:--';
-    try {
-      const d = new Date(isoString);
-      return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    } catch {
-      return '--:--';
-    }
-  };
-
   if (viewMode === 'clock') {
     return (
       <div className={isEmbedded ? "" : "p-4 md:p-6 lg:p-8 lg:ml-64 bg-gray-50 dark:bg-[#070B14] min-h-screen pb-24 flex justify-center"}>

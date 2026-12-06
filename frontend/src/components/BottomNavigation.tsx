@@ -20,7 +20,6 @@ import {
   Sparkles,
   Plus,
   X,
-  ChevronRight,
 } from 'lucide-react';
 
 type BottomNavigationProps = {

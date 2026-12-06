@@ -494,7 +494,6 @@ def train_and_evaluate_attrition_models() -> Dict[str, Any]:
     scaler = StandardScaler()
     X_train_scaled = scaler.fit_transform(X_train)
     X_val_scaled = scaler.transform(X_val)
-    X_all_scaled = scaler.transform(X)
 
     lr = LogisticRegression(max_iter=500, class_weight='balanced', random_state=42)
     rf = RandomForestClassifier(n_estimators=40, max_depth=5, class_weight='balanced', random_state=42, n_jobs=-1)

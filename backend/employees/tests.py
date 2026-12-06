@@ -207,9 +207,7 @@ class PredictiveModelsTests(TestCase):
         self.assertIn('hub_name', lite_emps[0])
 
     def test_live_locations_only_shows_online_users_and_clears_on_logout(self):
-        from datetime import timedelta
         from django.contrib.auth.models import User
-        from django.utils import timezone
         from rest_framework.test import APIClient
         from .models import LiveLocation
 

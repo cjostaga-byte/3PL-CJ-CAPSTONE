@@ -1,13 +1,12 @@
 import { useState, useMemo } from 'react';
-import { Card, Badge, LoadingSpinner, EmptyState } from '@/components/common';
+import { Card, Badge, EmptyState } from '@/components/common';
 import { SkeletonTable } from '@/components/Skeleton';
-import { Activity, Filter, Search, Clock, User, FileText, Trash2 } from 'lucide-react';
-import { useGetActivityLogs, useClearAllActivityLogs } from '@/hooks/useQueries';
+import { Activity, Filter, Search, Clock, User, FileText } from 'lucide-react';
+import { useGetActivityLogs } from '@/hooks/useQueries';
 import { normalizeApiResponse } from '@/utils/apiResponseHandler';
 import { formatDistanceToNow } from 'date-fns';
 import { Sidebar } from '@/components/Sidebar';
 import AdminMobileProfile from '@/components/AdminMobileProfile';
-import { useToast } from '@/hooks/useToast';
 
 export const ActivityLogsPage = () => {
   const [searchTerm, setSearchTerm] = useState('');
@@ -17,20 +16,7 @@ export const ActivityLogsPage = () => {
   const itemsPerPage = 20;
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const { data, isLoading } = useGetActivityLogs();
-  const clearAllMutation = useClearAllActivityLogs();
-  const { success, error: toastError } = useToast();
   const activityLogs = normalizeApiResponse(data) || [];
-
-  const handleClearAll = async () => {
-    if (window.confirm('Are you sure you want to clear all activity logs? This action cannot be undone.')) {
-      try {
-        await clearAllMutation.mutateAsync();
-        success('All activity logs cleared successfully.');
-      } catch (err) {
-        toastError('Failed to clear activity logs.');
-      }
-    }
-  };
 
   // Filter activities
   const filteredLogs = useMemo(() => {

@@ -1,10 +1,10 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
-import { Card, Button, Badge, LoadingSpinner } from '@/components/common';
+import { Card, Button, Badge } from '@/components/common';
 import { Skeleton, SkeletonStatCard } from '@/components/Skeleton';
 import { useToast } from '@/hooks/useToast';
 import { useAuth } from '@/hooks/useAuth';
-import { Upload, Edit2, Save, X, Clock, Send, ArrowLeft, Key, ScanLine, CreditCard, User } from 'lucide-react';
+import { Upload, Edit2, Save, X, Clock, Send, Key, ScanLine, CreditCard, User } from 'lucide-react';
 import { EditInfoRequestModal } from '@/components/EditInfoRequestModal';
 import { ChangePasswordModal } from '../../components/ChangePasswordModal';
 import apiClient, { documentAPI } from '@/api/apiService';

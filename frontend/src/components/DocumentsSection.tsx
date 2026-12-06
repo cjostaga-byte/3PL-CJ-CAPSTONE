@@ -9,21 +9,17 @@ import {
   Eye,
   ScanLine,
   CreditCard,
-  CheckCircle,
-  Plus,
   Shield,
   Car,
   HeartPulse,
   Building,
   Hash,
-  Sparkles,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import type { EmployeeDocument } from '@/types';
 import { useUploadDocument, useDeleteDocument } from '@/hooks/useQueries';
 import { AttachmentPreviewModal } from './AttachmentPreviewModal';
 import { IDScanner } from './IDScanner';
-import { useAuth } from '@/hooks/useAuth';
 
 /* ─── Philippine ID Category Definitions ────────────────── */
 export interface IDCategory {
@@ -123,10 +119,6 @@ export const DocumentsSection = ({
   onUpdate,
   readOnly = false,
 }: DocumentsSectionProps) => {
-  const { isAdmin, isHR } = useAuth();
-  const isStaffOrAdmin = isAdmin || isHR;
-
-  const [activeUploadCategory, setActiveUploadCategory] = useState<string | null>(null);
   const [scannerCategory, setScannerCategory] = useState<string | null>(null);
   const [uploadingCategory, setUploadingCategory] = useState<string | null>(null);
   const [previewFile, setPreviewFile] = useState<{ url: string; type: 'image' | 'pdf' | 'other' } | null>(null);

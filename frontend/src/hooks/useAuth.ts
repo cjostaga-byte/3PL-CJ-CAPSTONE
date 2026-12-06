@@ -17,17 +17,17 @@ function syncInitialAuth() {
       if (!store.user) {
         const cu = localStorage.getItem('currentUser');
         if (cu) {
-          try { store.setUser(JSON.parse(cu)); } catch {}
+          try { store.setUser(JSON.parse(cu)); } catch { /* ignore malformed user JSON */ }
         }
       }
       if (!store.employee) {
         const ce = localStorage.getItem('currentEmployee');
         if (ce) {
-          try { store.setEmployee(JSON.parse(ce)); } catch {}
+          try { store.setEmployee(JSON.parse(ce)); } catch { /* ignore malformed employee JSON */ }
         }
       }
     }
-  } catch {}
+  } catch { /* ignore localStorage access error */ }
 }
 syncInitialAuth();
 

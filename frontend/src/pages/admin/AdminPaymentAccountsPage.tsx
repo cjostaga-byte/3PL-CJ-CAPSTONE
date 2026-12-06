@@ -1,7 +1,7 @@
 import { useState, useRef, useMemo } from 'react';
 import { useToast } from '@/hooks/useToast';
 import { useAuth } from '@/hooks/useAuth';
-import { Card, Button, Badge, LoadingSpinner, EmptyState } from '@/components/common';
+import { Card, Button, Badge, EmptyState } from '@/components/common';
 import { SkeletonTable } from '@/components/Skeleton';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import {
@@ -12,7 +12,7 @@ import {
   useGetEmployees,
 } from '@/hooks/useQueries';
 import { normalizeApiResponse } from '@/utils/apiResponseHandler';
-import { CreditCard, Plus, Trash2, Edit2, Eye, X, Upload, QrCode, Search, User as UserIcon } from 'lucide-react';
+import { CreditCard, Plus, Trash2, Edit2, Eye, X, Upload, QrCode, Search } from 'lucide-react';
 import { Sidebar } from '@/components/Sidebar';
 import AdminMobileProfile from '@/components/AdminMobileProfile';
 import gcashLogo from '@/images/gcash_logo.webp';

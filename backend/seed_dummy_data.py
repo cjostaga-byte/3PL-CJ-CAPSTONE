@@ -12,9 +12,7 @@ import os
 import sys
 import random
 import string
-import time
 from datetime import date, timedelta
-from decimal import Decimal
 
 # Setup Django
 sys.path.insert(0, '.')
@@ -23,7 +21,6 @@ import django
 django.setup()
 
 from django.db import transaction
-from django.contrib.auth.models import User
 from employees.models import Employee, Hub, HRPermission
 
 # ── Realistic Philippine Data ──────────────────────────────────────────────────
@@ -223,18 +220,16 @@ def seed_employees(count=900, role='Employee', start_index=1):
         return 0, []
 
     inserted = 0
-    skipped = 0
     inserted_ids = []
 
     for i in range(start_index, start_index + count):
         # Generate unique employee_id
-        for attempt in range(10):
+        for _ in range(10):
             emp_id = rand_employee_id('EMP' if role == 'Employee' else 'HR')
             if not Employee.objects.filter(employee_id=emp_id).exists():
                 break
         else:
             print(f'  WARNING: Could not generate unique employee_id after 10 attempts, skipping record {i}')
-            skipped += 1
             continue
 
         gender = random.choice(GENDERS)

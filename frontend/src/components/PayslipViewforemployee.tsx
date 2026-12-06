@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef } from 'react';
 import { useToast } from '@/hooks/useToast';
-import { Download, ArrowLeft, ChevronRight } from 'lucide-react';
+import { Download, ChevronRight } from 'lucide-react';
 import { useGetPayroll } from '@/hooks/useQueries';
 import { normalizeApiResponse } from '@/utils/apiResponseHandler';
 import { exportElementToPdf } from '@/utils/pdfGenerator';

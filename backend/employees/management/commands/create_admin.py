@@ -1,7 +1,6 @@
 from django.core.management.base import BaseCommand
 from django.contrib.auth.models import User
 from employees.models import Employee
-from django.utils import timezone
 
 class Command(BaseCommand):
     help = 'Create test admin with can_login=True'

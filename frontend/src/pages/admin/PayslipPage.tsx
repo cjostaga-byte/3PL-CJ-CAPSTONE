@@ -1,6 +1,6 @@
 import { useState, useMemo, useCallback, useRef } from 'react';
-import { Card, Badge, LoadingSpinner, EmptyState } from '@/components/common';
-import { SkeletonTable, SkeletonStatCard } from '@/components/Skeleton';
+import { Card, Badge, EmptyState } from '@/components/common';
+import { SkeletonTable } from '@/components/Skeleton';
 import { Sidebar } from '@/components/Sidebar';
 import { PayslipDetailModal } from '@/components/PayslipDetailModal';
 import { useGetPayroll, useGetHubs, useGetEmployeeSummary } from '@/hooks/useQueries';

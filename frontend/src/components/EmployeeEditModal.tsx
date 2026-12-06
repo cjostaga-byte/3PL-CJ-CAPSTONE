@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { Loader2, User, Phone, Briefcase, Shield, AlertTriangle, Upload, FileText } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Employee, FieldDefinition } from '@/types';
-import { useCreateEditRequest, useUpdateEmployee, useGetHubs, useUploadDocument } from '@/hooks/useQueries';
+import { useCreateEditRequest, useUpdateEmployee, useGetHubs } from '@/hooks/useQueries';
 import { normalizeApiResponse } from '@/utils/apiResponseHandler';
 import { Modal } from './Modal';
 import { getPhilippineZipCode } from '@/utils/philippineZipCodes';
@@ -60,7 +60,6 @@ export const EmployeeEditModal = ({ isOpen, onClose, employee, onSuccess }: Empl
   const createMutation = useCreateEditRequest();
   const updateMutation = useUpdateEmployee(employee?.id || 0);
   const { data: hubsData } = useGetHubs();
-  const uploadMutation = useUploadDocument();
 
   const [docFile, setDocFile] = useState<File | null>(null);
   const [docUploading, setDocUploading] = useState(false);

@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend } from 'recharts';
-import { useGetAttendance, useGetAttendanceSummary } from '@/hooks/useQueries';
+import { useGetAttendance } from '@/hooks/useQueries';
 import { normalizeApiResponse } from '@/utils/apiResponseHandler';
 
 interface Props {
@@ -20,10 +20,8 @@ export default function EmployeeAttendanceAnalytics({ employeeId, days = 90 }: P
   }), [employeeId, start, end]);
 
   const attendanceQuery = useGetAttendance(params);
-  const summaryQuery = useGetAttendanceSummary(params);
 
   const attendance = normalizeApiResponse(attendanceQuery.data) || [];
-  const summary = summaryQuery.data?.overall || {};
 
   // daily aggregation
   const daily = useMemo(() => {
@@ -78,7 +76,7 @@ export default function EmployeeAttendanceAnalytics({ employeeId, days = 90 }: P
           if (!isNaN(ci.getTime()) && !isNaN(co.getTime())) {
             map[key].totalHours += Math.max(0, (co.getTime() - ci.getTime()) / 3600000);
           }
-        } catch (e) { }
+        } catch (e) { /* ignore invalid date */ }
       }
     });
 

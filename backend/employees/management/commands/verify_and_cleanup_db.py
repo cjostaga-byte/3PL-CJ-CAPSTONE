@@ -8,10 +8,9 @@ This script checks:
 5. Deletes all accounts except admin_test user
 """
 
-from django.core.management.base import BaseCommand, CommandError
+from django.core.management.base import BaseCommand
 from django.contrib.auth.models import User
 from employees.models import Employee, Attendance, Payroll, EditRequest, LeaveRequest, EmployeeDocument
-import sys
 
 
 class Command(BaseCommand):
@@ -83,7 +82,7 @@ class Command(BaseCommand):
         leave_requests_count = LeaveRequest.objects.count()
         employee_documents_count = EmployeeDocument.objects.count()
         
-        self.stdout.write(f"\nData Records:")
+        self.stdout.write("\nData Records:")
         self.stdout.write(f"  - Attendance Records: {attendance_count}")
         self.stdout.write(f"  - Payroll Records: {payroll_count}")
         self.stdout.write(f"  - Edit Requests: {edit_requests_count}")
@@ -91,7 +90,7 @@ class Command(BaseCommand):
         self.stdout.write(f"  - Employee Documents: {employee_documents_count}")
         
         # User Details
-        self.stdout.write(f"\nUser Accounts:")
+        self.stdout.write("\nUser Accounts:")
         for user in User.objects.all().order_by('username'):
             status = "✓ ACTIVE" if user.is_active else "✗ INACTIVE"
             is_superuser = " [SUPERUSER]" if user.is_superuser else ""
@@ -102,7 +101,7 @@ class Command(BaseCommand):
                 can_login_status = "CAN LOGIN" if emp.can_login else "CANNOT LOGIN"
                 emp_info = f" - {emp.full_name} ({emp.role}) - {can_login_status}"
             except Employee.DoesNotExist:
-                emp_info = f" - NO EMPLOYEE RECORD"
+                emp_info = " - NO EMPLOYEE RECORD"
             
             self.stdout.write(f"  • {user.username} {status}{is_superuser}{is_staff}{emp_info}")
 
@@ -186,7 +185,6 @@ class Command(BaseCommand):
         })
         
         # Check 2: Payroll records
-        payroll_approved = Payroll.objects.filter(status='approved').count()
         checks.append({
             'feature': 'Payroll Processing',
             'status': 'OK' if Payroll.objects.exists() else 'NOT TESTED',
@@ -227,7 +225,7 @@ class Command(BaseCommand):
                 email='admin_test@3pl.local',
                 password='admin_test_password'
             )
-            self.stdout.write(self.style.SUCCESS(f"✓ Created admin_test user"))
+            self.stdout.write(self.style.SUCCESS("✓ Created admin_test user"))
         
         # Get all users except admin_test
         users_to_delete = User.objects.exclude(username='admin_test')
@@ -259,5 +257,5 @@ class Command(BaseCommand):
         deleted_count, _ = users_to_delete.delete()
         
         self.stdout.write(self.style.SUCCESS(f"\n✓ Successfully deleted {deleted_count} user(s)"))
-        self.stdout.write(f"✓ Remaining user: admin_test")
+        self.stdout.write("✓ Remaining user: admin_test")
 

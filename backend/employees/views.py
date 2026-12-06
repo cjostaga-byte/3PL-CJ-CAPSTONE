@@ -5,7 +5,6 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.decorators import action, api_view, permission_classes
-from rest_framework.authtoken.models import Token
 from rest_framework.pagination import PageNumberPagination
 from rest_framework_simplejwt.tokens import RefreshToken
 from django.contrib.auth import authenticate
@@ -110,7 +109,7 @@ def get_managed_hub_ids(user):
 from .serializers import (
     HubSerializer, EmployeeSerializer, EmployeeListSerializer, EmployeeLiteSerializer, EmployeeCreateSerializer, EmployeeDocumentSerializer,
     EditRequestSerializer, LeaveRequestSerializer, LoginSerializer, AttendanceSerializer, ManualAttendanceSerializer, 
-    LiveLocationSerializer, PayrollSerializer, ActivityLogSerializer, SecurityAlertSerializer, HRPermissionSerializer
+    LiveLocationSerializer, PayrollSerializer, ActivityLogSerializer, SecurityAlertSerializer, HRPermissionSerializer, PaymentAccountSerializer
 )
 
 from datetime import timedelta
@@ -604,7 +603,7 @@ class EmployeeViewSet(viewsets.ModelViewSet):
             )
 
             return Response({
-                'message': f'Edit permission updated successfully',
+                'message': 'Edit permission updated successfully',
                 'can_edit_info': employee.can_edit_info
             })
         except Employee.DoesNotExist:
@@ -770,8 +769,7 @@ def compute_payroll_summary(employee: Employee, start_date, end_date,
 
     Returns a simple dict suitable for JSON response or for serialization.
     """
-    from decimal import Decimal, ROUND_HALF_UP
-    from datetime import timedelta
+    from decimal import Decimal
 
     # Monthly cumulative logic: calculate from the 1st of the month of period_end
     from datetime import date
@@ -1193,14 +1191,10 @@ class AttendanceViewSet(viewsets.ModelViewSet):
         Optimized: uses 2 aggregate GROUP BY queries instead of N+1 per-employee queries.
         With 1000+ employees this reduces DB round-trips from 1000+ to 2.
         """
-        from collections import defaultdict
-        from django.db.models import Q, Count
-
         date_str = request.query_params.get('date')
         target_date = timezone.localdate()
         if date_str:
             try:
-                from datetime import date as date_cls
                 target_date = date_cls.fromisoformat(date_str)
             except Exception:
                 target_date = timezone.localdate()
@@ -1479,7 +1473,7 @@ class AttendanceViewSet(viewsets.ModelViewSet):
         if fmt == 'pdf' and canvas is not None and letter is not None:
             bio = io.BytesIO()
             c = canvas.Canvas(bio, pagesize=letter)
-            width, height = letter
+            _, height = letter
             y = height - 40
             # Simple header
             c.setFont('Helvetica-Bold', 12)
@@ -1640,8 +1634,7 @@ class ManualAttendanceViewSet(viewsets.ModelViewSet):
                 emp_by_name[str(emp.full_name).strip().lower()] = emp
 
         from django.utils.dateparse import parse_date, parse_datetime
-        from datetime import datetime, time
-        from django.utils import timezone
+        from datetime import time
         from django.db import transaction
 
         import zoneinfo
@@ -2454,7 +2447,6 @@ class PayrollViewSet(viewsets.ModelViewSet):
 
             # Group attendance by employee_id
             from collections import defaultdict
-            from datetime import timedelta
             att_by_emp = defaultdict(list)
             for emp_id, ci, co, d in all_attendance:
                 att_by_emp[emp_id].append((ci, co, d))
@@ -2854,17 +2846,6 @@ class PayrollSummaryView(APIView):
                                           rewards_adjustments=rewards_adjustments, kpi=kpi, allowances=allowances,
                                           late=late, id_deduction=id_deduction, uniform=uniform, insurance=insurance, surety_bond=surety_bond, convenience_fee=convenience_fee, general_deduction=general_deduction,
                                           deduction_details=dd_parsed)
-        return Response(summary)
-        try:
-            if dd:
-                import json as _json
-                dd_parsed = _json.loads(dd)
-            else:
-                dd_parsed = {}
-        except Exception:
-            dd_parsed = {}
-
-        summary = compute_payroll_summary(emp, start, end, basic_salary=basic, allowances=allowances, overtime_pay=overtime_pay, incentives=incentives, deduction_details=dd_parsed)
         return Response(summary)
 
 
@@ -3284,9 +3265,6 @@ def approve_edit_request(request):
 # CSV Download for Payroll
 @api_view(['GET'])
 def download_hub_payroll_csv(request):
-    import csv
-    from django.http import HttpResponse
-    
     hub_id = request.GET.get('hub_id') or request.query_params.get('hub_id')
     if not hub_id:
         return Response({"error": "hub_id required"}, status=400)
@@ -3612,7 +3590,6 @@ def reset_password(request, employee_id):
             username = employee.jtp_code or employee.employee_id or f"emp_{employee.id}"
             username = username.strip().lower()
             
-            from django.contrib.auth.models import User
             if User.objects.filter(username=username).exists():
                 username = f"{username}_{employee.id}"
                 
@@ -3789,10 +3766,9 @@ class DashboardAnalyticsView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        from datetime import date as date_cls, timedelta
         from collections import defaultdict
         from django.core.cache import cache
-        from django.db.models import Q, Count, Sum
+        from django.db.models import Sum
 
         today = timezone.localdate()
         thirty_days_ago = today - timedelta(days=29)
@@ -4224,9 +4200,7 @@ class TopEmployeesByHubView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        from datetime import date as date_cls, timedelta
         from collections import defaultdict
-        from django.db.models import Q, Count
 
         today = timezone.localdate()
         thirty_days_ago = today - timedelta(days=29)
@@ -4322,13 +4296,11 @@ class PaymentAccountViewSet(viewsets.ModelViewSet):
     - Admins/HR: see all accounts
     - Employees: see & manage only their own accounts
     """
-    from .serializers import PaymentAccountSerializer
     serializer_class = PaymentAccountSerializer
     parser_classes = [MultiPartParser, FormParser, JSONParser]
     permission_classes = [IsAuthenticated]
 
     def get_serializer_class(self):
-        from .serializers import PaymentAccountSerializer
         return PaymentAccountSerializer
 
     def get_queryset(self):

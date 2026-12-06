@@ -14,16 +14,12 @@ import {
   FileText,
   Download,
   Phone,
-  Mail,
-  MapPin,
-  Calendar,
   User,
   Shield,
   Car,
   GraduationCap,
   History,
 } from 'lucide-react';
-import { LoadingSpinner, Badge } from '@/components/common';
 import { SkeletonTable } from '@/components/Skeleton';
 import { Sidebar } from '@/components/Sidebar';
 import AdminMobileProfile from '@/components/AdminMobileProfile';
@@ -156,7 +152,6 @@ function ApplicationDetailModal({
   actionLoading: boolean;
 }) {
   const [notes, setNotes] = useState('');
-  const [confirmAction, setConfirmAction] = useState<string | null>(null);
 
   const fullName = [app.applicant.first_name, app.applicant.middle_name, app.applicant.last_name]
     .filter(Boolean)
@@ -164,7 +159,6 @@ function ApplicationDetailModal({
 
   function doAction(action: string) {
     onAction(app.reference_number, action, notes);
-    setConfirmAction(null);
   }
 
   const isRider =

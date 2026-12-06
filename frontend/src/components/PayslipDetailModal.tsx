@@ -14,7 +14,6 @@ import {
   Percent, 
   Award, 
   Briefcase, 
-  ChevronRight 
 } from 'lucide-react';
 
 type PayslipStatus = 'draft' | 'approved' | 'pending' | string;
@@ -172,7 +171,6 @@ export const PayslipDetailModal = ({
   isOpen,
   onClose,
   payslip,
-  allPayroll = [],
   onSave,
 }: PayslipDetailModalProps) => {
   const { success, error } = useToast();
@@ -184,13 +182,6 @@ export const PayslipDetailModal = ({
   const [periodStart, setPeriodStart] = useState<string>('');
   const [periodEnd, setPeriodEnd] = useState<string>('');
   const payslipRef = useRef<HTMLDivElement>(null);
-
-  const history = (allPayroll || []).filter(p => {
-    if (!payslip) return false;
-    const pEmpId = p.employee || p.employee_id;
-    const currentEmpId = payslip.employee || payslip.employee_id;
-    return pEmpId && currentEmpId && pEmpId === currentEmpId && p.id !== localPayslip?.id;
-  }).sort((a, b) => new Date(b.period_end || '').getTime() - new Date(a.period_end || '').getTime());
 
   const [formData, setFormData] = useState({
     standard_pay: toNumber(payslip?.standard_pay ?? 0),

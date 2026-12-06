@@ -1,12 +1,12 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
-import { Card, Button, Badge, LoadingSpinner, EmptyState } from './common';
+import { Card, Button, Badge, EmptyState } from './common';
 import { SkeletonTable } from './Skeleton';
 import { useGetEmployees, useDeleteEmployee, useBulkToggleLogin, useGetEmployeeSummary } from '@/hooks/useQueries';
 import { useToast } from '@/hooks/useToast';
 import { ConfirmDialog } from './ConfirmDialog';
-import { Trash2, Eye, Lock, Unlock, Users, UserX } from 'lucide-react';
+import { Trash2, Lock, Unlock, Users, UserX } from 'lucide-react';
 import { normalizeApiResponse } from '@/utils/apiResponseHandler';
 
 const getStatusBadgeVariant = (status: string) => {
