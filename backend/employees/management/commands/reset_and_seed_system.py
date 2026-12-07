@@ -27,6 +27,7 @@ from employees.models import (
     SecurityAlert,
 )
 from recruitment.models import Applicant, Application, Document as ApplicationDocument
+from .seed_payment_accounts import build_payment_account_for_employee
 
 
 FIRST_NAMES = [
@@ -300,6 +301,13 @@ class Command(BaseCommand):
                     emp_leave_dates[emp.id] = set()
 
             LeaveRequest.objects.bulk_create(leave_objs, batch_size=200)
+
+            self.log("Creating 1 Payment Account per employee...")
+            payment_account_objs = [
+                build_payment_account_for_employee(emp, rng, index=idx)
+                for idx, emp in enumerate(created_employees)
+            ]
+            PaymentAccount.objects.bulk_create(payment_account_objs, batch_size=200)
 
             # Attendance (Automatic + Manual) from Oct 1, 2026 to Dec 7, 2026
             self.log("Generating Automatic and Manual Attendance (Oct 1, 2026 - Dec 7, 2026) with lates & overtimes...")
@@ -619,7 +627,8 @@ class Command(BaseCommand):
                 f"Done! Admin preserved ({admin_user.username}). Created {len(created_employees)} employees "
                 f"({len(hubs)} hubs x {per_hub}), {len(auto_att_objs)} automatic attendance, "
                 f"{len(manual_att_objs)} manual attendance, {len(payroll_objs)} payrolls, "
-                f"{len(leave_objs)} leave requests, {len(alert_objs)} security alerts, "
+                f"{len(leave_objs)} leave requests, {len(payment_account_objs)} payment accounts, "
+                f"{len(alert_objs)} security alerts, "
                 f"{len(log_objs)} activity logs, {len(edit_objs)} edit requests, {len(application_objs)} applications. "
                 f"Default employee password: {raw_password}"
             )
