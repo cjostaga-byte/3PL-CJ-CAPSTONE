@@ -189,7 +189,7 @@ export const AddEmployee = ({ onCancel, onClose, onCreated }: AddEmployeeProps) 
   // Dynamic options
   const [roles, setRoles] = useState<string[]>(['Employee', 'HR', 'Admin']);
   const [employmentTypes, setEmploymentTypes] = useState<string[]>(['Full-time', 'OCW']);
-  const [positions, setPositions] = useState<string[]>(['Admin', 'HR', 'Rider', 'Sorter']);
+  const [positions, setPositions] = useState<string[]>(['Rider', 'Courier']);
   const { data: hubsData } = useGetHubs();
   const allHubs = useMemo(() => normalizeApiResponse(hubsData) as HubOption[], [hubsData]);
   const genders = ['Male', 'Female', 'Other'];
@@ -244,10 +244,12 @@ export const AddEmployee = ({ onCancel, onClose, onCreated }: AddEmployeeProps) 
         const json = response.data;
         if (Array.isArray(json.roles)) setRoles(json.roles);
         if (Array.isArray(json.positions) && json.positions.length > 0) {
-          // Merge backend positions with hardcoded ones and filter out demo entries
-          const merged = [...new Set(['Admin', 'HR', 'Rider', 'Sorter', ...json.positions])];
-          const filtered = merged.filter((p) => String(p).toLowerCase() !== 'demo');
-          setPositions(filtered);
+          const allowed = [...new Set(['Rider', 'Courier', ...json.positions])]
+            .filter((p) => {
+              const low = String(p).toLowerCase();
+              return low === 'rider' || low === 'courier';
+            });
+          setPositions(allowed.length > 0 ? allowed : ['Rider', 'Courier']);
         }
         if (Array.isArray(json.employmentTypes)) {
           // ensure we only keep Full-time and OCW if the backend sends more

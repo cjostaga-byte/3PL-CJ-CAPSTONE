@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { Clock, Loader2, History, Camera, Fingerprint, ChevronRight, Calendar, LogIn, LogOut, AlertCircle, X } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { useGetAttendance, useClockIn, useClockOut, useGetHubs } from '@/hooks/useQueries';
+import { useGetAttendance, useClockIn, useClockOut, useGetHubs, useUpdateLiveLocation } from '@/hooks/useQueries';
 import { useAuth } from '@/hooks/useAuth';
 import { normalizeApiResponse } from '@/utils/apiResponseHandler';
 
@@ -85,6 +85,7 @@ export const AttendanceSidebar = ({ employeeId, onViewHistory, hideHeader }: Att
   const attendanceQuery = useGetAttendance({ employee_id: employeeId, date: today });
   const clockInMutation = useClockIn();
   const clockOutMutation = useClockOut();
+  const updateLiveLocation = useUpdateLiveLocation();
   
   const todayAttendance = attendanceQuery.data?.results?.[0] || attendanceQuery.data?.[0] || null;
   const hasClockedIn = !!todayAttendance?.clock_in_time;
@@ -148,6 +149,7 @@ export const AttendanceSidebar = ({ employeeId, onViewHistory, hideHeader }: Att
     formData.append('clock_in_longitude', userLng.toString());
     try {
       await clockInMutation.mutateAsync(formData);
+      updateLiveLocation.mutate({ latitude: userLat, longitude: userLng, employee: employeeId });
       toast.success('Clocked in successfully');
       attendanceQuery.refetch();
       setFile(null);
@@ -193,6 +195,7 @@ export const AttendanceSidebar = ({ employeeId, onViewHistory, hideHeader }: Att
     formData.append('clock_out_longitude', userLng.toString());
     try {
       await clockOutMutation.mutateAsync(formData);
+      updateLiveLocation.mutate({ latitude: userLat, longitude: userLng, employee: employeeId });
       toast.success('Clocked out successfully');
       attendanceQuery.refetch();
       setFile(null);

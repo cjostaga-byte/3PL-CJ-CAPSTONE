@@ -6,7 +6,6 @@ import {
   YAxis,
   CartesianGrid,
   Tooltip,
-  Legend,
   ResponsiveContainer,
 } from 'recharts';
 import { Hub, Employee } from '@/types';
@@ -123,11 +122,6 @@ export default function HubsEmployeeChart({ hubsData = [], employees = [], data 
               }}
             />
             <Tooltip content={<CustomTooltip />} cursor={{ fill: isDarkMode ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.04)' }} />
-            <Legend
-              wrapperStyle={{ fontSize: '12px', paddingTop: '8px', color: axisColor }}
-              iconType="circle"
-              iconSize={8}
-            />
             <Bar dataKey="Active" fill="#22C55E" radius={[3, 3, 0, 0]} maxBarSize={28} />
             <Bar dataKey="AWOL" fill="#F59E0B" radius={[3, 3, 0, 0]} maxBarSize={28} />
             <Bar dataKey="Resign" fill="#6B7280" radius={[3, 3, 0, 0]} maxBarSize={28} />

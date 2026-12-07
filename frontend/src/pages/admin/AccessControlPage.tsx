@@ -35,6 +35,7 @@ export const AccessControlPage = () => {
     const p: Record<string, any> = {
       page: currentPage,
       page_size: itemsPerPage,
+      for_access_control: '1',
     };
     if (debouncedSearch) p.search = debouncedSearch;
     if (roleFilter !== 'All') p.role = roleFilter;

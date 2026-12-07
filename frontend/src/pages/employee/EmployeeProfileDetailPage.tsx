@@ -115,7 +115,7 @@ export const EmployeeProfileDetailPage = () => {
   const queryClient = useQueryClient();
 
   const isOwnProfile = currentEmployee?.id === Number(id);
-  const { isAdmin, isHR, canEditEmployeeInfo } = useAuth();
+  const { isAdmin, isHR, canEditEmployeeInfo, canViewEmployees } = useAuth();
   const isHRorAdmin = isAdmin || isHR;
 
   const handleScanComplete = async (frontFile: File, backFile: File, categoryKey?: string) => {
@@ -145,6 +145,11 @@ export const EmployeeProfileDetailPage = () => {
   const canManageDocs = isAdmin || isHR || isOwnProfile;
 
   useEffect(() => {
+    if (isHR && !isOwnProfile && !canViewEmployees) {
+      setIsLoading(false);
+      setHasError(true);
+      return;
+    }
     if (id) {
       const fetchEmployee = async () => {
         try {
@@ -175,7 +180,7 @@ export const EmployeeProfileDetailPage = () => {
       fetchEmployee();
       fetchLatestAttendance();
     }
-  }, [id, error]);
+  }, [id, error, isHR, isOwnProfile, canViewEmployees]);
 
   const handleFieldChange = (field: string, value: any) => {
     setFormData(prev => {

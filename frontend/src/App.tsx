@@ -3,7 +3,8 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Toaster } from 'react-hot-toast';
 import { useAuth } from '@/hooks/useAuth';
-import { employeeAPI } from '@/api/apiService';
+import { authAPI, employeeAPI } from '@/api/apiService';
+import { useAuthStore } from '@/context/authStore';
 
 // Components
 import { Layout } from '@/components/common';
@@ -220,32 +221,60 @@ function AppRoutes() {
   );
 }
 
-// Heartbeat pinger: mark authenticated users as active every 45s (5-min server window)
+// Heartbeat pinger & session permission sync: mark authenticated users active and refresh permissions
 function Heartbeat() {
   const { isAuthenticated } = useAuth();
 
   useEffect(() => {
     if (!isAuthenticated) return;
 
+    const syncUserPermissions = async () => {
+      try {
+        const data = await authAPI.getCurrentUser();
+        const store = useAuthStore.getState();
+        if (data?.user) {
+          store.setUser(data.user);
+          localStorage.setItem('currentUser', JSON.stringify(data.user));
+        }
+        if (data?.employee !== undefined) {
+          store.setEmployee(data.employee);
+          if (data.employee) {
+            localStorage.setItem('currentEmployee', JSON.stringify(data.employee));
+          } else {
+            localStorage.removeItem('currentEmployee');
+          }
+        }
+      } catch {
+        // ignore transient errors
+      }
+    };
+
     const send = async () => {
       if (typeof document !== 'undefined' && document.hidden) return;
       try {
         await employeeAPI.heartbeat();
-      } catch (e) {
+      } catch {
         // ignore
       }
+      await syncUserPermissions();
     };
 
+    syncUserPermissions();
     const initTimer = setTimeout(() => { send(); }, 2000);
     const id = setInterval(send, 45000);
     const onVisibilityChange = () => {
       if (!document.hidden) send();
     };
+    const onFocus = () => {
+      syncUserPermissions();
+    };
     document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('focus', onFocus);
     return () => {
       clearTimeout(initTimer);
       clearInterval(id);
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('focus', onFocus);
     };
   }, [isAuthenticated]);
 

@@ -21,8 +21,9 @@ export const EmployeeAccessControlModal = ({
   employee,
   onUpdate,
 }: EmployeeAccessControlModalProps) => {
-  const { user: currentUser } = useAuth();
+  const { user: currentUser, canResetPassword } = useAuth();
   const isCurrentUserAdmin = currentUser?.role?.toLowerCase() === 'admin';
+  const canResetPwd = isCurrentUserAdmin || canResetPassword;
 
   const toast = useToast();
   const [isLoading, setIsLoading] = useState(false);
@@ -152,6 +153,10 @@ export const EmployeeAccessControlModal = ({
   const handleSaveChanges = async () => {
     // Save password if filled
     if (manualData.password) {
+      if (!canResetPwd) {
+        toast.error('You do not have permission to reset passwords');
+        return;
+      }
       if (manualData.password !== manualData.confirm) {
         toast.error('Passwords do not match');
         return;
@@ -369,6 +374,11 @@ export const EmployeeAccessControlModal = ({
                 </div>
 
                 {/* Password fields */}
+                {!canResetPwd && (
+                  <div className="px-4 py-3 bg-amber-50 dark:bg-amber-950/20 border-b border-amber-100 dark:border-amber-900/30 text-[11px] font-semibold text-amber-700 dark:text-amber-400">
+                    Security Management (Reset Password) is currently disabled by Admin.
+                  </div>
+                )}
                 <div className="px-4 pt-4 pb-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="text-[10px] font-bold uppercase tracking-wider text-gray-400 dark:text-slate-500 mb-1.5 block">New Password</label>
@@ -377,10 +387,11 @@ export const EmployeeAccessControlModal = ({
                         type={showPass ? 'text' : 'password'}
                         value={manualData.password}
                         onChange={(e) => setManualData({ ...manualData, password: e.target.value })}
-                        className="w-full px-3 py-2.5 bg-gray-50 dark:bg-slate-700 border border-gray-200 dark:border-slate-600 rounded-xl text-sm text-gray-900 dark:text-white placeholder-gray-300 dark:placeholder-slate-500 outline-none focus:ring-2 focus:ring-green-500/30 focus:border-green-400 transition-all"
+                        disabled={!canResetPwd}
+                        className="w-full px-3 py-2.5 bg-gray-50 dark:bg-slate-700 border border-gray-200 dark:border-slate-600 rounded-xl text-sm text-gray-900 dark:text-white placeholder-gray-300 dark:placeholder-slate-500 outline-none focus:ring-2 focus:ring-green-500/30 focus:border-green-400 transition-all disabled:opacity-50"
                         placeholder="At least 8 characters"
                       />
-                      <button onClick={() => setShowPass(!showPass)} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600">
+                      <button type="button" onClick={() => setShowPass(!showPass)} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600">
                         {showPass ? <EyeOff size={15} /> : <Eye size={15} />}
                       </button>
                     </div>
@@ -392,10 +403,11 @@ export const EmployeeAccessControlModal = ({
                         type={showConfirm ? 'text' : 'password'}
                         value={manualData.confirm}
                         onChange={(e) => setManualData({ ...manualData, confirm: e.target.value })}
-                        className="w-full px-3 py-2.5 bg-gray-50 dark:bg-slate-700 border border-gray-200 dark:border-slate-600 rounded-xl text-sm text-gray-900 dark:text-white placeholder-gray-300 dark:placeholder-slate-500 outline-none focus:ring-2 focus:ring-green-500/30 focus:border-green-400 transition-all"
+                        disabled={!canResetPwd}
+                        className="w-full px-3 py-2.5 bg-gray-50 dark:bg-slate-700 border border-gray-200 dark:border-slate-600 rounded-xl text-sm text-gray-900 dark:text-white placeholder-gray-300 dark:placeholder-slate-500 outline-none focus:ring-2 focus:ring-green-500/30 focus:border-green-400 transition-all disabled:opacity-50"
                         placeholder="Re-type password"
                       />
-                      <button onClick={() => setShowConfirm(!showConfirm)} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600">
+                      <button type="button" onClick={() => setShowConfirm(!showConfirm)} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600">
                         {showConfirm ? <EyeOff size={15} /> : <Eye size={15} />}
                       </button>
                     </div>
@@ -410,7 +422,7 @@ export const EmployeeAccessControlModal = ({
                   </div>
                   <button
                     onClick={handleSaveChanges}
-                    disabled={isLoading || (!manualData.password && !manualData.confirm)}
+                    disabled={isLoading || !canResetPwd || (!manualData.password && !manualData.confirm)}
                     className="flex items-center gap-2 px-4 py-2 rounded-xl bg-gray-50 dark:bg-slate-700 border border-gray-200 dark:border-slate-600 text-xs font-bold text-gray-700 dark:text-slate-200 hover:bg-gray-100 dark:hover:bg-slate-600 transition-all disabled:opacity-50"
                   >
                     <RefreshCw size={13} />
@@ -452,22 +464,24 @@ export const EmployeeAccessControlModal = ({
           </div>
 
           {/* ─── SAVE BUTTON ─── */}
-          <div className="p-4 border-t border-gray-100 dark:border-slate-800 bg-white dark:bg-slate-900">
-            <button
-              onClick={handleSaveChanges}
-              disabled={isLoading}
-              className="w-full flex items-center justify-center gap-2 py-3.5 rounded-2xl bg-red-600 hover:bg-red-700 active:scale-[0.98] text-white font-extrabold text-sm tracking-wide shadow-lg shadow-red-600/25 transition-all disabled:opacity-60"
-            >
-              {isLoading ? (
-                <LoadingSpinner size="sm" />
-              ) : (
-                <>
-                  <Lock size={16} />
-                  Save Changes
-                </>
-              )}
-            </button>
-          </div>
+          {(isCurrentUserAdmin || canResetPwd) && (
+            <div className="p-4 border-t border-gray-100 dark:border-slate-800 bg-white dark:bg-slate-900">
+              <button
+                onClick={handleSaveChanges}
+                disabled={isLoading}
+                className="w-full flex items-center justify-center gap-2 py-3.5 rounded-2xl bg-red-600 hover:bg-red-700 active:scale-[0.98] text-white font-extrabold text-sm tracking-wide shadow-lg shadow-red-600/25 transition-all disabled:opacity-60"
+              >
+                {isLoading ? (
+                  <LoadingSpinner size="sm" />
+                ) : (
+                  <>
+                    <Lock size={16} />
+                    Save Changes
+                  </>
+                )}
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </Modal>

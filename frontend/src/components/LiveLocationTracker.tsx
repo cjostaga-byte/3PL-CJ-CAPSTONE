@@ -1,10 +1,13 @@
 import { useEffect, useRef } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/hooks/useAuth';
 import { useUpdateLiveLocation } from '@/hooks/useQueries';
+import { QUERY_KEYS } from '@/constants/api';
 import { isWithinPhilippines } from '@/utils/mapMarkers';
 
 export const LiveLocationTracker = () => {
   const { isAuthenticated, employee } = useAuth();
+  const queryClient = useQueryClient();
   const updateLocationMutation = useUpdateLiveLocation();
   const lastSentRef = useRef<{ lat: number; lng: number; time: number } | null>(null);
 
@@ -41,6 +44,9 @@ export const LiveLocationTracker = () => {
           employee: typeof employee?.id === 'number' ? employee.id : undefined,
         },
         {
+          onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: QUERY_KEYS.LIVE_LOCATIONS });
+          },
           onError: () => {
             // Silently swallow network / backend cold-start errors
           },
@@ -55,10 +61,10 @@ export const LiveLocationTracker = () => {
           navigator.geolocation.getCurrentPosition(
             (pos) => sendLocation(pos.coords.latitude, pos.coords.longitude),
             () => {},
-            { enableHighAccuracy: false, maximumAge: 30000, timeout: 10000 }
+            { enableHighAccuracy: false, maximumAge: 10000, timeout: 10000 }
           );
         },
-        { enableHighAccuracy: true, maximumAge: 15000, timeout: 12000 }
+        { enableHighAccuracy: true, maximumAge: 0, timeout: 12000 }
       );
     };
 
@@ -128,7 +134,7 @@ export const LiveLocationTracker = () => {
       if (intervalId !== null) clearInterval(intervalId);
       if (permStatus) permStatus.onchange = null;
     };
-  }, [isAuthenticated, employee]);
+  }, [isAuthenticated, employee?.id]);
 
   return null;
 };

@@ -45,7 +45,7 @@ interface Employee {
 
 export const EmployeeManagePanel = (props: EmployeeManagePanelProps) => {
   const navigate = useNavigate();
-  const { user, canDeleteEmployees } = useAuth();
+  const { user, canDeleteEmployees, canEditEmployeeInfo } = useAuth();
   const [employeeTab, setEmployeeTab] = useState<'current' | 'resigned'>('current');
   const [selectedEmployees, setSelectedEmployees] = useState<number[]>([]);
   const [deleteConfirm, setDeleteConfirm] = useState({ isOpen: false, employeeId: 0 });
@@ -205,7 +205,7 @@ export const EmployeeManagePanel = (props: EmployeeManagePanelProps) => {
 
         <div className="space-y-4">
           {/* Bulk Actions */}
-          {selectedEmployees.length > 0 && (
+          {canEditEmployeeInfo && selectedEmployees.length > 0 && (
             <div className="bg-blue-50 dark:bg-blue-900/30 p-4 rounded-lg flex items-center justify-between">
               <p className="text-sm font-medium">{selectedEmployees.length} employee(s) selected</p>
               <div className="flex gap-2">

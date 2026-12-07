@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import { Card, EmptyState } from '@/components/common';
 import { Search, MapPin, Users } from 'lucide-react';
-import { MapContainer, TileLayer, Marker, useMap } from 'react-leaflet';
+import { MapContainer, TileLayer, Marker, Popup, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import HubsEmployeeChart from '@/components/HubsEmployeeChart';
@@ -9,23 +9,12 @@ import { useNavigate } from 'react-router-dom';
 import { useTheme } from '@/context/ThemeContext';
 import AdminMobileProfile from '@/components/AdminMobileProfile';
 import { AdminDashboardOverview } from '@/components/AdminDashboardOverview';
-
-
-const getHubCoordinates = (hub: any): [number, number] => {
-  if (hub.latitude && hub.longitude && !isNaN(hub.latitude) && !isNaN(hub.longitude)) {
-    return [Number(hub.latitude), Number(hub.longitude)];
-  }
-  const city = (hub.city || hub.location || '').toLowerCase();
-  const coords: Record<string, [number, number]> = {
-    manila: [14.5995, 120.9842], cebu: [10.3157, 123.8854], davao: [7.1907, 125.4553],
-    quezon: [14.6760, 121.0437], makati: [14.5547, 121.0244], lucena: [13.9314, 121.6172],
-    candelaria: [13.9283, 121.4239],
-  };
-  for (const [key, val] of Object.entries(coords)) {
-    if (city.includes(key)) return val;
-  }
-  return [12.8797, 121.774];
-};
+import {
+  getHubCoordinates,
+  getLiveLocationCoordinates,
+  getEmployeeRoleCategory,
+  getRoleMarkerVisuals,
+} from '@/utils/mapMarkers';
 
 const FitBoundsComponent = ({ mapHubs, getCoords }: { mapHubs: any[], getCoords: (hub: any) => [number, number] }) => {
   const map = useMap();
@@ -42,6 +31,10 @@ export const MobileAdminDashboardView = ({
   hubs,
   allEmployees,
   hubEmployeeData,
+  onlineLiveLocations = [],
+  userLocation,
+  showSelfLocationMarker,
+  selfRoleVisuals,
   searchTerm, setSearchTerm,
   searchHubTerm, setSearchHubTerm,
   searchLocationTerm, setSearchLocationTerm,
@@ -177,7 +170,44 @@ export const MobileAdminDashboardView = ({
               {filteredHubs.map((hub: any) => {
                 const [lat, lng] = getHubCoordinates(hub);
                 return (
-                  <Marker key={hub.id} position={[lat, lng]} icon={hubIcon} />
+                  <Marker key={hub.id} position={[lat, lng]} icon={hubIcon}>
+                    <Popup>
+                      <div className="p-1 min-w-[140px]">
+                        <p className="font-bold text-xs text-gray-900">{hub.name}</p>
+                        <p className="text-[11px] text-gray-600">{hub.address || hub.city || hub.location || 'Delivery Center Location'}</p>
+                      </div>
+                    </Popup>
+                  </Marker>
+                );
+              })}
+              {showSelfLocationMarker && userLocation && selfRoleVisuals && (
+                <Marker position={userLocation} icon={selfRoleVisuals.icon}>
+                  <Popup>
+                    <div className="p-1 min-w-[130px]">
+                      <p className="font-bold text-xs text-gray-900">Your Location</p>
+                      <p className="text-[11px] text-gray-600">Role: {selfRoleVisuals.label}</p>
+                    </div>
+                  </Popup>
+                </Marker>
+              )}
+              {onlineLiveLocations.map((loc: any) => {
+                const coords = getLiveLocationCoordinates(loc);
+                if (!coords) return null;
+                const cat = getEmployeeRoleCategory(loc);
+                const { icon, dotClass, label } = getRoleMarkerVisuals(cat);
+                return (
+                  <Marker key={`mob-live-${loc.id || loc.employee}`} position={coords} icon={icon}>
+                    <Popup>
+                      <div className="p-1 min-w-[140px]">
+                        <div className="flex items-center gap-1.5 mb-1 border-b pb-1">
+                          <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${dotClass}`} />
+                          <p className="font-bold text-xs text-gray-900">{loc.employee_name || 'Online User'}</p>
+                        </div>
+                        <p className="text-[11px] text-gray-600">Role: {loc.position || label}</p>
+                        {loc.hub_name && <p className="text-[10px] text-gray-500 mt-0.5">{loc.hub_name}</p>}
+                      </div>
+                    </Popup>
+                  </Marker>
                 );
               })}
             </MapContainer>

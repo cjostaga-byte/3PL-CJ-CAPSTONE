@@ -1,9 +1,11 @@
 from datetime import date, timedelta
 from decimal import Decimal
+from django.contrib.auth.models import User
 from django.test import TestCase
 from django.utils import timezone
+from rest_framework.test import APIClient
 
-from employees.models import Hub, Employee, Attendance, ManualAttendance, Payroll, LeaveRequest
+from employees.models import Hub, Employee, Attendance, ManualAttendance, Payroll, LeaveRequest, HRPermission
 from employees.ml.attrition_model import train_and_evaluate_attrition_models
 from employees.ml.leave_demand_model import forecast_future_leave_demand
 from employees.ml.workforce_risk_model import evaluate_workforce_staffing_risk
@@ -178,9 +180,6 @@ class PredictiveModelsTests(TestCase):
         self.assertTrue(len(risk['insights']) >= 2)
 
     def test_optimized_endpoints_smoke(self):
-        from django.contrib.auth.models import User
-        from rest_framework.test import APIClient
-
         admin_user = User.objects.create_superuser('testadmin', 'admin@example.com', 'pass12345')
         client = APIClient()
         client.force_authenticate(user=admin_user)
@@ -207,8 +206,6 @@ class PredictiveModelsTests(TestCase):
         self.assertIn('hub_name', lite_emps[0])
 
     def test_live_locations_only_shows_online_users_and_clears_on_logout(self):
-        from django.contrib.auth.models import User
-        from rest_framework.test import APIClient
         from .models import LiveLocation
 
         online_user = User.objects.create_user('rider1', 'rider1@example.com', 'pass12345')
@@ -246,9 +243,6 @@ class PredictiveModelsTests(TestCase):
         self.assertEqual(len(rows_after), 0)
 
     def test_create_employee_duplicate_username_returns_400_not_500(self):
-        from django.contrib.auth.models import User
-        from rest_framework.test import APIClient
-
         admin_user = User.objects.create_superuser('addempadmin', 'addemp@example.com', 'pass12345')
         User.objects.create_user('takenuser', 'taken@example.com', 'pass12345')
 
@@ -272,3 +266,68 @@ class PredictiveModelsTests(TestCase):
         )
         self.assertEqual(resp.status_code, 400)
         self.assertIn('username', resp.json())
+
+    def test_hr_administrative_powers_enforced(self):
+        hr_user = User.objects.create_user('hrtester', 'hr@example.com', 'pass12345', is_staff=True)
+        hr_emp = Employee.objects.create(
+            user=hr_user,
+            firstname='HR',
+            lastname='Tester',
+            employee_id='HR-TEST-1',
+            position='HR',
+            role='HR',
+            status='Active',
+            employment_type='Full-time',
+            hub=self.hub_a,
+            can_login=True,
+        )
+        perms = HRPermission.objects.create(
+            hr_employee=hr_emp,
+            access_type='Single',
+            can_view_employees=False,
+            can_edit_employee_info=False,
+            can_edit_payslip=False,
+            can_delete_employees=False,
+            can_reset_password=False,
+        )
+        perms.managed_hubs.add(self.hub_a)
+
+        target_emp = self.active_employees[0]
+        target_user = User.objects.create_user('targetrider', 'target@example.com', 'pass12345')
+        target_emp.user = target_user
+        target_emp.save()
+        payroll = Payroll.objects.create(
+            employee=target_emp,
+            period_start=date(2026, 11, 1),
+            period_end=date(2026, 11, 15),
+            basic_salary=Decimal('8000.00'),
+            status='draft',
+        )
+
+        hr_client = APIClient()
+        hr_client.force_authenticate(user=hr_user)
+
+        # All 5 powers OFF -> 403 Forbidden
+        self.assertEqual(hr_client.get('/api/employees/').status_code, 403)
+        self.assertEqual(hr_client.get(f'/api/employees/{target_emp.id}/').status_code, 403)
+        self.assertEqual(hr_client.patch(f'/api/employees/{target_emp.id}/', {'position': 'Courier'}, format='json').status_code, 403)
+        self.assertEqual(hr_client.patch(f'/api/payroll/{payroll.id}/', {'basic_salary': 9000}, format='json').status_code, 403)
+        self.assertEqual(hr_client.delete(f'/api/employees/{target_emp.id}/').status_code, 403)
+        self.assertEqual(hr_client.post(f'/api/reset-password/{target_emp.id}/', {'manual_password': 'NewPassword123'}).status_code, 403)
+        # HR cannot modify their own HRPermission
+        self.assertEqual(hr_client.patch(f'/api/hr-permissions/{perms.id}/', {'can_view_employees': True}, format='json').status_code, 403)
+
+        # Turn all 5 powers ON -> allowed
+        perms.can_view_employees = True
+        perms.can_edit_employee_info = True
+        perms.can_edit_payslip = True
+        perms.can_delete_employees = True
+        perms.can_reset_password = True
+        perms.save()
+
+        self.assertEqual(hr_client.get('/api/employees/').status_code, 200)
+        self.assertEqual(hr_client.get(f'/api/employees/{target_emp.id}/').status_code, 200)
+        self.assertEqual(hr_client.patch(f'/api/employees/{target_emp.id}/', {'position': 'Courier'}, format='json').status_code, 200)
+        self.assertEqual(hr_client.patch(f'/api/payroll/{payroll.id}/', {'basic_salary': 9000}, format='json').status_code, 200)
+        self.assertEqual(hr_client.post(f'/api/reset-password/{target_emp.id}/', {'manual_password': 'NewPassword123'}).status_code, 200)
+        self.assertEqual(hr_client.delete(f'/api/employees/{target_emp.id}/').status_code, 204)

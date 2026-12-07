@@ -174,7 +174,7 @@ export const PayslipDetailModal = ({
   onSave,
 }: PayslipDetailModalProps) => {
   const { success, error } = useToast();
-  const { isAdmin, isHR } = useAuth();
+  const { isAdmin, isHR, canEditPayroll } = useAuth();
   const [isLoading, setIsLoading] = useState(false);
   const [isApproving, setIsApproving] = useState(false);
   const [isEditMode, setIsEditMode] = useState(false);
@@ -1148,7 +1148,7 @@ export const PayslipDetailModal = ({
                 </button>
               )}
               {/* HR status controls - Set to Pending or Draft */}
-              {isHR && !isAdmin && localPayslip?.status !== 'pending' && localPayslip?.status !== 'approved' && (
+              {canEditPayroll && isHR && !isAdmin && localPayslip?.status !== 'pending' && localPayslip?.status !== 'approved' && (
                 <button
                   onClick={() => handleApproveToggle('pending')}
                   disabled={isApproving}
@@ -1157,7 +1157,7 @@ export const PayslipDetailModal = ({
                   {isApproving ? 'Updating...' : '⏳ Set to Pending'}
                 </button>
               )}
-              {isHR && !isAdmin && localPayslip?.status === 'pending' && (
+              {canEditPayroll && isHR && !isAdmin && localPayslip?.status === 'pending' && (
                 <button
                   onClick={() => handleApproveToggle('draft')}
                   disabled={isApproving}
@@ -1166,8 +1166,8 @@ export const PayslipDetailModal = ({
                   {isApproving ? 'Updating...' : '✏️ Set to Draft'}
                 </button>
               )}
-              {/* Edit button - hidden for HR when approved */}
-              {!(isHR && !isAdmin && localPayslip?.status === 'approved') && (
+              {/* Edit button - hidden for HR when approved or when canEditPayroll is disabled */}
+              {(isAdmin || (canEditPayroll && localPayslip?.status !== 'approved')) && (
                 <button
                   onClick={() => setIsEditMode(true)}
                   className="bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2.5 px-6 rounded-xl transition-all shadow-md text-sm"

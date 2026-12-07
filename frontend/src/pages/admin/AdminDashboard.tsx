@@ -6,6 +6,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { Search, X, User, Phone, Briefcase, Shield, Clock, Landmark, ChevronLeft, ChevronRight } from 'lucide-react';
 import { normalizeApiResponse } from '@/utils/apiResponseHandler';
 import {
+  isWithinPhilippines,
   getHubCoordinates,
   getLiveLocationCoordinates,
   isLiveLocationOnline,
@@ -63,7 +64,7 @@ const FitBoundsComponent = ({
 
 export const AdminDashboard = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const { employee, isHR } = useAuth();
+  const { user, employee, isHR, isAdmin, canViewEmployees } = useAuth();
   const [searchTerm, setSearchTerm] = useState('');
   const [searchHubTerm, setSearchHubTerm] = useState('');
   const [hubFilter] = useState<number | null>(null);
@@ -71,6 +72,38 @@ export const AdminDashboard = () => {
   const [selectedEmployee, setSelectedEmployee] = useState<any>(null);
   const [showEmployeeModal, setShowEmployeeModal] = useState(false);
   const [employeesPage, setEmployeesPage] = useState(1);
+  const [userLocation, setUserLocation] = useState<[number, number] | null>(null);
+
+  useEffect(() => {
+    if (!navigator.geolocation) return;
+    let disposed = false;
+    let permStatus: PermissionStatus | null = null;
+    const fetchPos = () => {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          if (!disposed && isWithinPhilippines(pos.coords.latitude, pos.coords.longitude)) {
+            setUserLocation([pos.coords.latitude, pos.coords.longitude]);
+          }
+        },
+        () => {},
+        { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 }
+      );
+    };
+    if (navigator.permissions?.query) {
+      navigator.permissions.query({ name: 'geolocation' }).then((status) => {
+        if (disposed) return;
+        permStatus = status;
+        if (status.state === 'granted') fetchPos();
+        status.onchange = () => {
+          if (!disposed && status.state === 'granted') fetchPos();
+        };
+      }).catch(() => {});
+    }
+    return () => {
+      disposed = true;
+      if (permStatus) permStatus.onchange = null;
+    };
+  }, []);
 
   const liveLocationsQuery = useGetLiveLocations();
   const rawLiveLocations = normalizeApiResponse(liveLocationsQuery.data) || [];
@@ -104,7 +137,7 @@ export const AdminDashboard = () => {
     return params;
   }, [employeesPage, itemsPerPage, hubFilter, searchTerm]);
 
-  const employeesQuery = useGetEmployees(employeesParams);
+  const employeesQuery = useGetEmployees(employeesParams, { enabled: canViewEmployees });
   const hubsQuery = useGetHubs();
 
   const hubsLoading = hubsQuery.isLoading;
@@ -140,6 +173,24 @@ export const AdminDashboard = () => {
       return true;
     });
   }, [rawLiveLocations, isHR, managedHubIds]);
+
+  const selfRoleVisuals = useMemo(() => {
+    if (isAdmin || (user as any)?.is_superuser || user?.role?.toLowerCase() === 'admin') {
+      return getRoleMarkerVisuals('admin');
+    }
+    if (isHR || user?.role?.toLowerCase() === 'hr') {
+      return getRoleMarkerVisuals('hr');
+    }
+    return getRoleMarkerVisuals(getEmployeeRoleCategory(employee || { role: user?.role }));
+  }, [isAdmin, isHR, user, employee]);
+
+  const showSelfLocationMarker = useMemo(() => {
+    if (!userLocation) return false;
+    if (employee?.id && onlineLiveLocations.some((l: any) => l.employee === employee.id)) {
+      return false;
+    }
+    return true;
+  }, [userLocation, employee, onlineLiveLocations]);
 
   const paginatedEmployees: any[] = normalizeApiResponse(employeesQuery.data) || [];
   const employees = paginatedEmployees;
@@ -241,6 +292,10 @@ export const AdminDashboard = () => {
            statusData={statusData}
            employmentTypeData={employmentTypeData}
            hubEmployeeData={hubEmployeeData}
+           onlineLiveLocations={onlineLiveLocations}
+           userLocation={userLocation}
+           showSelfLocationMarker={showSelfLocationMarker}
+           selfRoleVisuals={selfRoleVisuals}
            searchTerm={searchTerm}
            setSearchTerm={setSearchTerm}
            searchHubTerm={searchHubTerm}
@@ -479,6 +534,20 @@ export const AdminDashboard = () => {
           );
         })}
 
+      {showSelfLocationMarker && userLocation && (
+        <Marker position={userLocation} icon={selfRoleVisuals.icon}>
+          <Popup>
+            <div className="p-1 min-w-[140px]">
+              <div className="flex items-center gap-1.5 mb-1">
+                <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${selfRoleVisuals.dotClass}`} />
+                <p className="font-bold text-xs text-gray-900">Your Location</p>
+              </div>
+              <p className="text-[11px] text-gray-600">Role: {selfRoleVisuals.label}</p>
+            </div>
+          </Popup>
+        </Marker>
+      )}
+
       {onlineLiveLocations.map((loc: any) => {
         const coords = getLiveLocationCoordinates(loc);
         if (!coords) return null;
@@ -546,7 +615,9 @@ export const AdminDashboard = () => {
             </div>
           </div>
 
-          {employeesLoading ? (
+          {isHR && !canViewEmployees ? (
+            <EmptyState title="View Employee Records Disabled" description="Your administrator has turned off View Employee Records permission for your account." />
+          ) : employeesLoading ? (
             <SkeletonTable rows={5} cols={5} />
           ) : employeesError ? (
             <EmptyState title="Could not load employees" description="Please refresh the page or try again in a moment." />

@@ -106,6 +106,30 @@ def get_managed_hub_ids(user):
     except Exception:
         return [emp.hub_id] if emp.hub_id else []
 
+
+def _require_hr_permission(request, perm_field, detail=None):
+    """Enforce HRPermission flags for HR users; Admins bypass."""
+    user = getattr(request, 'user', None)
+    if not user or not user.is_authenticated:
+        raise PermissionDenied('Authentication required.')
+    if user.is_superuser:
+        return
+    emp = getattr(user, 'employee', None)
+    if not emp:
+        if user.is_staff:
+            return
+        raise PermissionDenied('Employee profile not found.')
+    role = (emp.role or '').strip().lower()
+    if role == 'admin':
+        return
+    if role == 'hr':
+        try:
+            perms = emp.hr_permissions
+        except HRPermission.DoesNotExist:
+            raise PermissionDenied(detail or 'HR permissions are not configured.')
+        if not getattr(perms, perm_field, False):
+            raise PermissionDenied(detail or 'You do not have permission to perform this action.')
+
 from .serializers import (
     HubSerializer, EmployeeSerializer, EmployeeListSerializer, EmployeeLiteSerializer, EmployeeCreateSerializer, EmployeeDocumentSerializer,
     EditRequestSerializer, LeaveRequestSerializer, LoginSerializer, AttendanceSerializer, ManualAttendanceSerializer, 
@@ -206,11 +230,11 @@ class MetaView(APIView):
             if key not in meta_data:
                 return Response({'detail': 'Not found'}, status=status.HTTP_404_NOT_FOUND)
             if key == 'positions' and not meta_data['positions']:
-                meta_data['positions'] = ['Sorter', 'Admin', 'HR', 'Rider', 'Courier']
+                meta_data['positions'] = ['Rider', 'Courier']
             return Response(meta_data[key])
 
         if not meta_data['positions']:
-            meta_data['positions'] = ['Sorter', 'Admin', 'HR', 'Rider', 'Courier']
+            meta_data['positions'] = ['Rider', 'Courier']
         return Response(meta_data)
 
 class EmployeeViewSet(viewsets.ModelViewSet):
@@ -228,6 +252,31 @@ class EmployeeViewSet(viewsets.ModelViewSet):
                 return EmployeeLiteSerializer
             return EmployeeListSerializer
         return EmployeeSerializer
+
+    def list(self, request, *args, **kwargs):
+        is_lite = request.query_params.get('lite', '').lower() in ('1', 'true', 'yes')
+        is_access_ctrl = request.query_params.get('for_access_control', '').lower() in ('1', 'true', 'yes')
+        if not is_lite:
+            if is_access_ctrl:
+                # Access control needs employee list if HR has either view or reset password permission
+                user = request.user
+                emp = getattr(user, 'employee', None)
+                if not user.is_superuser and emp and (emp.role or '').strip().lower() == 'hr':
+                    try:
+                        perms = emp.hr_permissions
+                        if not (perms.can_view_employees or perms.can_reset_password):
+                            raise PermissionDenied('You do not have permission to view employee records.')
+                    except HRPermission.DoesNotExist:
+                        raise PermissionDenied('HR permissions are not configured.')
+            else:
+                _require_hr_permission(request, 'can_view_employees', 'You do not have permission to view employee records.')
+        return super().list(request, *args, **kwargs)
+
+    def retrieve(self, request, *args, **kwargs):
+        requester_emp = getattr(request.user, 'employee', None)
+        if not (requester_emp and str(kwargs.get('pk')) == str(requester_emp.id)):
+            _require_hr_permission(request, 'can_view_employees', 'You do not have permission to view employee records.')
+        return super().retrieve(request, *args, **kwargs)
     
     def update(self, request, *args, **kwargs):
         """Handle full update with activity logging.
@@ -236,6 +285,7 @@ class EmployeeViewSet(viewsets.ModelViewSet):
         QueryDicts and camelCase -> snake_case mappings) then returns the
         canonical EmployeeSerializer representation.
         """
+        _require_hr_permission(request, 'can_edit_employee_info', 'You do not have permission to modify employee info.')
         employee = self.get_object()
         old_data = EmployeeSerializer(employee, context={'request': request}).data
 
@@ -269,6 +319,7 @@ class EmployeeViewSet(viewsets.ModelViewSet):
         QueryDicts and camelCase -> snake_case mappings) then returns the
         canonical EmployeeSerializer representation.
         """
+        _require_hr_permission(request, 'can_edit_employee_info', 'You do not have permission to modify employee info.')
         employee = self.get_object()
         old_data = EmployeeSerializer(employee, context={'request': request}).data
 
@@ -308,6 +359,7 @@ class EmployeeViewSet(viewsets.ModelViewSet):
 
     def create(self, request, *args, **kwargs):
         """Handle employee creation with activity logging"""
+        _require_hr_permission(request, 'can_edit_employee_info', 'You do not have permission to create or modify employee info.')
         requester = getattr(request.user, 'employee', None) if hasattr(request.user, 'employee') else None
         request_role = requester.role if requester else ('Admin' if request.user.is_superuser else 'Employee')
         if request_role == 'HR':
@@ -334,6 +386,7 @@ class EmployeeViewSet(viewsets.ModelViewSet):
 
     def destroy(self, request, *args, **kwargs):
         """Override delete to ensure associated User is also deleted"""
+        _require_hr_permission(request, 'can_delete_employees', 'You do not have permission to delete employees.')
         instance = self.get_object()
         user = instance.user
         
@@ -483,6 +536,7 @@ class EmployeeViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['post'])
     def bulk_toggle_login(self, request):
         """Bulk toggle can_login for multiple employee IDs"""
+        _require_hr_permission(request, 'can_edit_employee_info', 'You do not have permission to modify employee login access.')
         employee_ids = request.data.get('employee_ids', [])
         new_status = request.data.get('can_login', False)
 
@@ -515,6 +569,7 @@ class EmployeeViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['post'])
     def blacklist_employee(self, request, pk=None):
         """Blacklist an employee (change status to Blacklist)"""
+        _require_hr_permission(request, 'can_edit_employee_info', 'You do not have permission to modify employee status.')
         try:
             employee = self.get_object()
             reason = request.data.get('reason', 'No reason provided')
@@ -551,6 +606,7 @@ class EmployeeViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['post'])
     def delete_employee(self, request, pk=None):
         """Permanently delete employee and all associated data"""
+        _require_hr_permission(request, 'can_delete_employees', 'You do not have permission to delete employees.')
         try:
             employee = self.get_object()
             employee_name = employee.full_name
@@ -586,6 +642,7 @@ class EmployeeViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['post'])
     def toggle_edit_permission(self, request, pk=None):
         """Toggle whether employee can edit their own information"""
+        _require_hr_permission(request, 'can_edit_employee_info', 'You do not have permission to modify employee edit permissions.')
         try:
             employee = self.get_object()
             can_edit = request.data.get('can_edit', True)
@@ -2573,6 +2630,7 @@ class PayrollViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         """Compute attendance, government deductions, and net_pay before persisting a new Payroll."""
+        _require_hr_permission(self.request, 'can_edit_payslip', 'You do not have permission to process or create payslips.')
         try:
             emp = serializer.validated_data.get('employee')
             period_start = serializer.validated_data.get('period_start')
@@ -2647,6 +2705,7 @@ class PayrollViewSet(viewsets.ModelViewSet):
 
     def perform_update(self, serializer):
         """When updating a Payroll, recompute derived fields from the newest values and persist them."""
+        _require_hr_permission(self.request, 'can_edit_payslip', 'You do not have permission to edit or process payslips.')
         old_status = getattr(serializer.instance, 'status', None)
 
         # Prevent HR users from modifying a payslip that is already approved.
@@ -2760,6 +2819,11 @@ class PayrollViewSet(viewsets.ModelViewSet):
         Query params: employee_id, period_start (YYYY-MM-DD), period_end (YYYY-MM-DD)
         Optional: basic_salary, allowances, overtime_pay, incentives, deduction_details (json)
         """
+    def perform_destroy(self, instance):
+        _require_hr_permission(self.request, 'can_edit_payslip', 'You do not have permission to delete payslips.')
+        instance.delete()
+
+
 class PayrollSummaryView(APIView):
     """Compute a payroll summary for an employee and period without persisting."""
     permission_classes = [IsAuthenticated]
@@ -3495,12 +3559,34 @@ class HRPermissionViewSet(viewsets.ModelViewSet):
             queryset = queryset.filter(hr_employee_id=hr_employee_id)
 
         # Restrict visibility if not Admin
-        is_admin = self.request.user.is_superuser or self.request.user.is_staff or (user_employee and user_employee.role == 'Admin')
+        is_admin = self.request.user.is_superuser or (user_employee and user_employee.role == 'Admin') or (not user_employee and self.request.user.is_staff)
         if is_admin:
             return queryset
         
         # HR can only view their own permissions
         return queryset.filter(hr_employee__user=self.request.user)
+
+    def _require_admin_for_hr_perms(self, request):
+        user_employee = Employee.objects.filter(user=request.user).first()
+        is_admin = request.user.is_superuser or (user_employee and user_employee.role == 'Admin') or (not user_employee and request.user.is_staff)
+        if not is_admin:
+            raise PermissionDenied('Only Administrators can modify HR Administrative Powers.')
+
+    def create(self, request, *args, **kwargs):
+        self._require_admin_for_hr_perms(request)
+        return super().create(request, *args, **kwargs)
+
+    def update(self, request, *args, **kwargs):
+        self._require_admin_for_hr_perms(request)
+        return super().update(request, *args, **kwargs)
+
+    def partial_update(self, request, *args, **kwargs):
+        self._require_admin_for_hr_perms(request)
+        return super().partial_update(request, *args, **kwargs)
+
+    def destroy(self, request, *args, **kwargs):
+        self._require_admin_for_hr_perms(request)
+        return super().destroy(request, *args, **kwargs)
 
 
 # ===================== ACCOUNT MANAGEMENT ENDPOINTS =====================
@@ -3509,6 +3595,7 @@ class HRPermissionViewSet(viewsets.ModelViewSet):
 @permission_classes([IsAuthenticated])
 def lock_unlock_account(request, employee_id):
     """Lock or unlock an employee account (controls can_login field)"""
+    _require_hr_permission(request, 'can_edit_employee_info', 'You do not have permission to lock or unlock accounts.')
     try:
         employee = Employee.objects.get(id=employee_id)
         action = request.data.get('action')  # 'lock' or 'unlock'

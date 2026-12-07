@@ -945,24 +945,37 @@ export const AdminHubsPage = () => {
 
   useEffect(() => {
     if (!navigator.geolocation) return;
+    let disposed = false;
+    let permStatus: PermissionStatus | null = null;
+    const fetchPos = () => {
+      navigator.geolocation.getCurrentPosition(
+        (position) => {
+          const { latitude, longitude } = position.coords;
+          if (!disposed && isWithinPhilippines(latitude, longitude)) {
+            setUserLocation([latitude, longitude]);
+          }
+        },
+        () => {},
+        { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 }
+      );
+    };
     if (navigator.permissions?.query) {
       navigator.permissions
         .query({ name: 'geolocation' })
         .then((status) => {
-          if (status.state !== 'granted') return;
-          navigator.geolocation.getCurrentPosition(
-            (position) => {
-              const { latitude, longitude } = position.coords;
-              if (isWithinPhilippines(latitude, longitude)) {
-                setUserLocation([latitude, longitude]);
-              }
-            },
-            () => {},
-            { enableHighAccuracy: true, maximumAge: 15000, timeout: 10000 }
-          );
+          if (disposed) return;
+          permStatus = status;
+          if (status.state === 'granted') fetchPos();
+          status.onchange = () => {
+            if (!disposed && status.state === 'granted') fetchPos();
+          };
         })
         .catch(() => {});
     }
+    return () => {
+      disposed = true;
+      if (permStatus) permStatus.onchange = null;
+    };
   }, []);
 
   // ======================================

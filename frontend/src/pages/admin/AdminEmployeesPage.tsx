@@ -10,7 +10,7 @@ import AdminMobileProfile from '@/components/AdminMobileProfile';
 import OnlinePresence from '@/components/OnlinePresence';
 
 export const AdminEmployeesPage = () => {
-  const { canEditEmployeeInfo, canViewEmployees } = useAuth();
+  const { isHR, canEditEmployeeInfo, canViewEmployees } = useAuth();
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [showAdd, setShowAdd] = useState(false);
@@ -117,7 +117,16 @@ export const AdminEmployeesPage = () => {
         )}
 
         {/* EMPLOYEE PANEL */}
-        <EmployeeManagePanel searchTerm={searchEmployeesTerm} statusFilter={statusFilter} />
+        {isHR && !canViewEmployees ? (
+          <div className="bg-white dark:bg-gray-800 border border-red-200 dark:border-red-900/40 rounded-xl p-8 text-center">
+            <p className="text-base font-bold text-red-600 dark:text-red-400">View Employee Records Disabled</p>
+            <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
+              Your administrator has disabled the View Employee Records permission for your account.
+            </p>
+          </div>
+        ) : (
+          <EmployeeManagePanel searchTerm={searchEmployeesTerm} statusFilter={statusFilter} />
+        )}
 
         {/* MOBILE FLOATING ADD BUTTON */}
         {canEditEmployeeInfo && (
