@@ -189,7 +189,7 @@ export const AddEmployee = ({ onCancel, onClose, onCreated }: AddEmployeeProps) 
   // Dynamic options
   const [roles, setRoles] = useState<string[]>(['Employee', 'HR', 'Admin']);
   const [employmentTypes, setEmploymentTypes] = useState<string[]>(['Full-time', 'OCW']);
-  const [positions, setPositions] = useState<string[]>(['Rider', 'Courier']);
+  const [positions, setPositions] = useState<string[]>(['Rider', 'Courier', 'HR', 'Admin']);
   const { data: hubsData } = useGetHubs();
   const allHubs = useMemo(() => normalizeApiResponse(hubsData) as HubOption[], [hubsData]);
   const genders = ['Male', 'Female', 'Other'];
@@ -244,12 +244,13 @@ export const AddEmployee = ({ onCancel, onClose, onCreated }: AddEmployeeProps) 
         const json = response.data;
         if (Array.isArray(json.roles)) setRoles(json.roles);
         if (Array.isArray(json.positions) && json.positions.length > 0) {
-          const allowed = [...new Set(['Rider', 'Courier', ...json.positions])]
+          const basePositions = ['Rider', 'Courier', 'HR', 'Admin'];
+          const allowed = [...new Set([...basePositions, ...json.positions])]
             .filter((p) => {
               const low = String(p).toLowerCase();
-              return low === 'rider' || low === 'courier';
+              return low === 'rider' || low === 'courier' || low === 'hr' || low === 'admin';
             });
-          setPositions(allowed.length > 0 ? allowed : ['Rider', 'Courier']);
+          setPositions(allowed.length > 0 ? allowed : basePositions);
         }
         if (Array.isArray(json.employmentTypes)) {
           // ensure we only keep Full-time and OCW if the backend sends more
