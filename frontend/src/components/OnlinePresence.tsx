@@ -9,7 +9,8 @@ const OnlinePresence: React.FC = () => {
   const prevIdsRef = React.useRef<Set<number>>(new Set());
 
   const fetchOnline = async () => {
-    // Skip polling if the browser tab is hidden/minimized
+    // Skip polling if offline or the browser tab is hidden/minimized
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
     if (typeof document !== 'undefined' && document.hidden) return;
     try {
       const res = await employeeAPI.getOnlineEmployees();

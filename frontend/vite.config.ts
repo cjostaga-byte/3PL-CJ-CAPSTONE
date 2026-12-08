@@ -1,10 +1,45 @@
-import { defineConfig } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
+import fs from 'fs'
 import path from 'path'
+
+function collectDistFiles(dir: string, rootDir: string, acc: string[] = []): string[] {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const fullPath = path.join(dir, entry.name)
+    if (entry.isDirectory()) {
+      collectDistFiles(fullPath, rootDir, acc)
+    } else if (entry.isFile()) {
+      const rel = '/' + path.relative(rootDir, fullPath).replace(/\\/g, '/')
+      if (rel === '/sw.js' || rel.endsWith('.map')) continue
+      acc.push(rel)
+    }
+  }
+  return acc
+}
+
+function offlinePrecachePlugin(): Plugin {
+  return {
+    name: 'offline-precache-sw',
+    apply: 'build',
+    closeBundle() {
+      const outDir = path.resolve(__dirname, 'dist')
+      const swPath = path.join(outDir, 'sw.js')
+      if (!fs.existsSync(swPath)) return
+
+      const urls = Array.from(new Set(['/', '/index.html', ...collectDistFiles(outDir, outDir)]))
+      const buildVersion = `build-${Date.now()}`
+      let swContent = fs.readFileSync(swPath, 'utf-8')
+      swContent = swContent
+        .replace('/*__CACHE_VERSION__*/ \'dev\'', JSON.stringify(buildVersion))
+        .replace('/*__PRECACHE_URLS__*/ []', JSON.stringify(urls))
+      fs.writeFileSync(swPath, swContent, 'utf-8')
+    },
+  }
+}
 
 // https://vitejs.dev/config/
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), offlinePrecachePlugin()],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),

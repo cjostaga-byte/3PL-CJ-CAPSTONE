@@ -1,5 +1,11 @@
-import axios, { AxiosInstance, AxiosError } from 'axios';
+import axios, { AxiosInstance, AxiosError, AxiosResponse } from 'axios';
 import { API_BASE_URL, API_ENDPOINTS } from '@/constants/api';
+import {
+  getCachedApiResponse,
+  isCacheableGetConfig,
+  saveCachedApiResponse,
+  useOfflineStore,
+} from '@/utils/offlineCache';
 
 // ? Create axios instance (NOW EXPORTED PROPERLY)
 export const apiClient: AxiosInstance = axios.create({
@@ -33,31 +39,97 @@ apiClient.interceptors.request.use(
       }
     }
 
+    // Serve last saved GET responses immediately when offline instead of timing out,
+    // and fail mutations immediately with a clear offline message.
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      if (isCacheableGetConfig(config)) {
+        config.adapter = async (reqConfig): Promise<AxiosResponse> => {
+          const cached = await getCachedApiResponse(reqConfig);
+          if (cached) {
+            useOfflineStore.getState().markUsingCachedData(cached.savedAt);
+            return {
+              data: cached.data,
+              status: 200,
+              statusText: 'OK (Offline Cache)',
+              headers: { 'x-offline-cache': '1' },
+              config: reqConfig,
+            };
+          }
+          throw new AxiosError(
+            'You are currently offline and no saved data was found for this view.',
+            'ERR_NETWORK',
+            reqConfig
+          );
+        };
+      } else {
+        config.adapter = async (reqConfig) => {
+          throw new AxiosError(
+            'You are currently offline. Please reconnect to save changes.',
+            'ERR_NETWORK',
+            reqConfig,
+            undefined,
+            {
+              status: 503,
+              statusText: 'Offline',
+              headers: {},
+              config: reqConfig,
+              data: { detail: 'You are currently offline. Please reconnect to save changes.' },
+            } as AxiosResponse
+          );
+        };
+      }
+    }
+
     return config;
   },
   (error) => Promise.reject(error)
 );
 
-// ? Response interceptor (handle auth errors)
+// ? Response interceptor (cache GET responses & handle offline/auth errors)
 apiClient.interceptors.response.use(
-  (response) => response,
-  (error: AxiosError) => {
+  (response) => {
+    if (
+      isCacheableGetConfig(response.config) &&
+      !response.headers?.['x-offline-cache']
+    ) {
+      void saveCachedApiResponse(response.config, response.data);
+      useOfflineStore.getState().markLiveSyncSuccess();
+    }
+    return response;
+  },
+  async (error: AxiosError) => {
     const reqUrl = String(error.config?.url ?? '');
     const isLoginCall = /\/login\/?$/i.test(reqUrl) || reqUrl.includes('/login/');
-    
+
     if (error.response?.status === 401 && !isLoginCall) {
       // Clear auth data on 401 response
       localStorage.removeItem('access_token');
       localStorage.removeItem('currentUser');
       localStorage.removeItem('currentEmployee');
       localStorage.removeItem('auth-store');
-      
+
       // Redirect to login if not already there
       if (window.location.pathname !== '/login') {
         window.location.href = '/login';
       }
+      return Promise.reject(error);
     }
-    
+
+    // Fallback to last saved IndexedDB data if the network/server is unreachable
+    if (!error.response && error.config && isCacheableGetConfig(error.config)) {
+      const cached = await getCachedApiResponse(error.config);
+      if (cached) {
+        useOfflineStore.getState().markUsingCachedData(cached.savedAt);
+        return {
+          data: cached.data,
+          status: 200,
+          statusText: 'OK (Offline Cache)',
+          headers: { 'x-offline-cache': '1' },
+          config: error.config,
+        };
+      }
+    }
+
     return Promise.reject(error);
   }
 );

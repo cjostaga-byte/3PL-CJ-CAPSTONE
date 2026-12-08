@@ -1,10 +1,15 @@
-import React, { useEffect, Suspense } from 'react';
+import React, { useEffect, useState, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { Toaster } from 'react-hot-toast';
+import { Toaster, toast } from 'react-hot-toast';
 import { useAuth } from '@/hooks/useAuth';
 import { authAPI, employeeAPI } from '@/api/apiService';
 import { useAuthStore } from '@/context/authStore';
+import {
+  restoreQueryClientSnapshot,
+  saveQueryClientSnapshot,
+  useOfflineStore,
+} from '@/utils/offlineCache';
 
 // Components
 import { Layout } from '@/components/common';
@@ -12,6 +17,7 @@ import { SkeletonDashboard } from '@/components/Skeleton';
 import { ThemeProvider } from '@/context/ThemeContext';
 import BottomNavigation from '@/components/BottomNavigation';
 import { LiveLocationTracker } from '@/components/LiveLocationTracker';
+import { OfflineBanner } from '@/components/OfflineBanner';
 
 // Styles
 import '@/styles/globals.css';
@@ -54,10 +60,12 @@ const EmployeeLeaveRequestForm = React.lazy(() => import('@/components/EmployeeL
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      retry: 1,
+      retry: (failureCount) =>
+        typeof navigator !== 'undefined' && !navigator.onLine ? false : failureCount < 1,
       refetchOnWindowFocus: false,
       staleTime: 5 * 60 * 1000, // 5 minutes fresh
-      gcTime: 30 * 60 * 1000,    // 30 minutes memory cache
+      gcTime: 7 * 24 * 60 * 60 * 1000, // Keep cached data for offline persistence
+      networkMode: 'offlineFirst',
     },
   },
 });
@@ -229,6 +237,7 @@ function Heartbeat() {
     if (!isAuthenticated) return;
 
     const syncUserPermissions = async () => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
       try {
         const data = await authAPI.getCurrentUser();
         const store = useAuthStore.getState();
@@ -250,6 +259,7 @@ function Heartbeat() {
     };
 
     const send = async () => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
       if (typeof document !== 'undefined' && document.hidden) return;
       try {
         await employeeAPI.heartbeat();
@@ -281,18 +291,106 @@ function Heartbeat() {
   return null;
 }
 
+function OfflineCacheGate({ children }: { children: React.ReactNode }) {
+  const { isAuthenticated, user } = useAuth();
+  const [hydrated, setHydrated] = useState(false);
+
+  // Hydrate persisted React Query cache from IndexedDB before initial route render
+  useEffect(() => {
+    let active = true;
+    restoreQueryClientSnapshot(queryClient)
+      .catch(() => null)
+      .finally(() => {
+        if (active) setHydrated(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated, user?.id]);
+
+  // Persist successful query results to IndexedDB & sync automatically when back online
+  useEffect(() => {
+    let saveTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleSave = () => {
+      if (!isAuthenticated) return;
+      if (saveTimer) clearTimeout(saveTimer);
+      saveTimer = setTimeout(() => {
+        void saveQueryClientSnapshot(queryClient);
+      }, 600);
+    };
+
+    const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
+      if (
+        (event.type === 'updated' || event.type === 'added') &&
+        event.query.state.status === 'success'
+      ) {
+        scheduleSave();
+      }
+    });
+
+    const handleFlush = () => {
+      if (isAuthenticated && (typeof document === 'undefined' || document.hidden)) {
+        void saveQueryClientSnapshot(queryClient);
+      }
+    };
+
+    const handlePageHide = () => {
+      if (isAuthenticated) {
+        void saveQueryClientSnapshot(queryClient);
+      }
+    };
+
+    const handleOnline = () => {
+      useOfflineStore.getState().setOnline(true);
+      toast.success('Back online — syncing latest data...');
+      void queryClient.invalidateQueries();
+    };
+
+    const handleOffline = () => {
+      useOfflineStore.getState().setOnline(false);
+    };
+
+    document.addEventListener('visibilitychange', handleFlush);
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+
+    return () => {
+      if (saveTimer) clearTimeout(saveTimer);
+      unsubscribe();
+      document.removeEventListener('visibilitychange', handleFlush);
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [isAuthenticated]);
+
+  if (!hydrated) {
+    return (
+      <div className="min-h-screen bg-gray-50 dark:bg-gray-900 p-6">
+        <SkeletonDashboard />
+      </div>
+    );
+  }
+
+  return <>{children}</>;
+}
+
 function App() {
 
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>
-        <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-          <Heartbeat />
-          <LiveLocationTracker />
-          <AppRoutes />
-          {/* Toast Notifications */}
-          <Toaster position="bottom-right" />
-        </BrowserRouter>
+        <OfflineCacheGate>
+          <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <OfflineBanner />
+            <Heartbeat />
+            <LiveLocationTracker />
+            <AppRoutes />
+            {/* Toast Notifications */}
+            <Toaster position="bottom-right" />
+          </BrowserRouter>
+        </OfflineCacheGate>
       </ThemeProvider>
     </QueryClientProvider>
   );

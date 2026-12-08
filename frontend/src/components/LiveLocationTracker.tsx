@@ -21,7 +21,8 @@ export const LiveLocationTracker = () => {
     let disposed = false;
 
     const sendLocation = (latitude: number, longitude: number) => {
-      // Do not send if tab is hidden in background or outside valid Philippines bounds
+      // Do not send if offline, tab is hidden in background, or outside valid Philippines bounds
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
       if (typeof document !== 'undefined' && document.hidden) return;
       if (!isWithinPhilippines(latitude, longitude)) return;
 

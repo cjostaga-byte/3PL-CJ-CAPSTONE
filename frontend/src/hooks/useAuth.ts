@@ -2,6 +2,7 @@ import { useAuthStore } from '@/context/authStore';
 import { useCallback } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { authAPI } from '@/api/apiService';
+import { clearUserOfflineCache } from '@/utils/offlineCache';
 
 // One-time initial migration/sync from legacy localStorage keys to authStore if needed
 let initialized = false;
@@ -53,6 +54,7 @@ export const useAuth = () => {
     } catch {
       // proceed with local cleanup even if API call fails
     }
+    void clearUserOfflineCache();
     queryClient.clear();
     localStorage.removeItem('access_token');
     localStorage.removeItem('currentUser');
