@@ -21,18 +21,22 @@ function offlinePrecachePlugin(): Plugin {
   return {
     name: 'offline-precache-sw',
     apply: 'build',
+    enforce: 'post',
     closeBundle() {
       const outDir = path.resolve(__dirname, 'dist')
-      const swPath = path.join(outDir, 'sw.js')
-      if (!fs.existsSync(swPath)) return
+      const swSourcePath = path.resolve(__dirname, 'public', 'sw.js')
+      const swOutPath = path.join(outDir, 'sw.js')
+      const sourceFile = fs.existsSync(swOutPath) ? swOutPath : swSourcePath
+      if (!fs.existsSync(sourceFile)) return
 
       const urls = Array.from(new Set(['/', '/index.html', ...collectDistFiles(outDir, outDir)]))
       const buildVersion = `build-${Date.now()}`
-      let swContent = fs.readFileSync(swPath, 'utf-8')
+      let swContent = fs.readFileSync(sourceFile, 'utf-8')
       swContent = swContent
-        .replace('/*__CACHE_VERSION__*/ \'dev\'', JSON.stringify(buildVersion))
-        .replace('/*__PRECACHE_URLS__*/ []', JSON.stringify(urls))
-      fs.writeFileSync(swPath, swContent, 'utf-8')
+        .replace(/\/\*__CACHE_VERSION__\*\/\s*'dev'/, JSON.stringify(buildVersion))
+        .replace(/\/\*__PRECACHE_URLS__\*\/\s*\[\]/, JSON.stringify(urls))
+      fs.writeFileSync(swOutPath, swContent, 'utf-8')
+      console.log(`[offline-precache-sw] Precached ${urls.length} assets in dist/sw.js (${buildVersion})`)
     },
   }
 }
