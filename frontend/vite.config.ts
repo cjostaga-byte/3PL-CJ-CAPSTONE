@@ -2,6 +2,9 @@ import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import fs from 'fs'
 import path from 'path'
+import zlib from 'zlib'
+
+const GZIP_EXTS = new Set(['.js', '.css', '.html', '.json', '.svg'])
 
 function collectDistFiles(dir: string, rootDir: string, acc: string[] = []): string[] {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -10,11 +13,28 @@ function collectDistFiles(dir: string, rootDir: string, acc: string[] = []): str
       collectDistFiles(fullPath, rootDir, acc)
     } else if (entry.isFile()) {
       const rel = '/' + path.relative(rootDir, fullPath).replace(/\\/g, '/')
-      if (rel === '/sw.js' || rel.endsWith('.map')) continue
+      if (rel === '/sw.js' || rel.endsWith('.map') || rel.endsWith('.gz')) continue
       acc.push(rel)
     }
   }
   return acc
+}
+
+function precompressDistAssets(outDir: string): number {
+  let count = 0
+  for (const rel of collectDistFiles(outDir, outDir)) {
+    const ext = path.extname(rel).toLowerCase()
+    if (!GZIP_EXTS.has(ext)) continue
+    const fullPath = path.join(outDir, rel.replace(/^\//, ''))
+    const raw = fs.readFileSync(fullPath)
+    if (raw.length < 1024) continue
+    const compressed = zlib.gzipSync(raw, { level: 9 })
+    if (compressed.length < raw.length) {
+      fs.writeFileSync(`${fullPath}.gz`, compressed)
+      count++
+    }
+  }
+  return count
 }
 
 function offlinePrecachePlugin(): Plugin {
@@ -36,7 +56,8 @@ function offlinePrecachePlugin(): Plugin {
         .replace(/\/\*__CACHE_VERSION__\*\/\s*'dev'/, JSON.stringify(buildVersion))
         .replace(/\/\*__PRECACHE_URLS__\*\/\s*\[\]/, JSON.stringify(urls))
       fs.writeFileSync(swOutPath, swContent, 'utf-8')
-      console.log(`[offline-precache-sw] Precached ${urls.length} assets in dist/sw.js (${buildVersion})`)
+      const gzCount = precompressDistAssets(outDir)
+      console.log(`[offline-precache-sw] Precached ${urls.length} assets and gzipped ${gzCount} assets in dist (${buildVersion})`)
     },
   }
 }

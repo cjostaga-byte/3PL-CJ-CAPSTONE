@@ -11,14 +11,40 @@ const LAST_SYNCED_PREFIX = 'manpolink_last_synced_';
 interface CachedApiRecord {
   key: string;
   userScope: string;
-  data: unknown;
+  data?: unknown;
+  compressed?: ArrayBuffer;
+  encoding?: 'gzip';
   savedAt: number;
 }
 
 interface QuerySnapshotRecord {
   userScope: string;
-  dehydratedState: DehydratedState;
+  dehydratedState?: DehydratedState;
+  compressed?: ArrayBuffer;
+  encoding?: 'gzip';
   savedAt: number;
+}
+
+async function gzipCompressJson(value: unknown): Promise<ArrayBuffer | null> {
+  if (typeof CompressionStream === 'undefined' || typeof Blob === 'undefined') return null;
+  try {
+    const jsonStr = JSON.stringify(value);
+    const stream = new Blob([jsonStr]).stream().pipeThrough(new CompressionStream('gzip'));
+    return await new Response(stream).arrayBuffer();
+  } catch {
+    return null;
+  }
+}
+
+async function gzipDecompressJson<T = unknown>(buffer: ArrayBuffer): Promise<T | null> {
+  if (typeof DecompressionStream === 'undefined' || typeof Blob === 'undefined') return null;
+  try {
+    const stream = new Blob([buffer]).stream().pipeThrough(new DecompressionStream('gzip'));
+    const text = await new Response(stream).text();
+    return JSON.parse(text) as T;
+  } catch {
+    return null;
+  }
 }
 
 export function getUserCacheScope(): string {
@@ -189,12 +215,16 @@ export async function saveCachedApiResponse(
   const userScope = getUserCacheScope();
   const key = buildApiCacheKey(config);
   const savedAt = Date.now();
+  const compressed = await gzipCompressJson(data);
+
+  const record: CachedApiRecord = compressed
+    ? { key, userScope, compressed, encoding: 'gzip', savedAt }
+    : { key, userScope, data, savedAt };
 
   await new Promise<void>((resolve) => {
     try {
       const tx = db.transaction(API_STORE, 'readwrite');
       const store = tx.objectStore(API_STORE);
-      const record: CachedApiRecord = { key, userScope, data, savedAt };
       store.put(record);
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();
@@ -213,24 +243,27 @@ export async function getCachedApiResponse(
   if (!db) return null;
 
   const key = buildApiCacheKey(config);
-  return new Promise((resolve) => {
+  const record = await new Promise<CachedApiRecord | undefined>((resolve) => {
     try {
       const tx = db.transaction(API_STORE, 'readonly');
       const store = tx.objectStore(API_STORE);
       const req = store.get(key);
-      req.onsuccess = () => {
-        const result = req.result as CachedApiRecord | undefined;
-        if (result && result.data !== undefined) {
-          resolve({ data: result.data, savedAt: result.savedAt });
-        } else {
-          resolve(null);
-        }
-      };
-      req.onerror = () => resolve(null);
+      req.onsuccess = () => resolve(req.result as CachedApiRecord | undefined);
+      req.onerror = () => resolve(undefined);
     } catch {
-      resolve(null);
+      resolve(undefined);
     }
   });
+
+  if (!record) return null;
+  if (record.encoding === 'gzip' && record.compressed) {
+    const data = await gzipDecompressJson(record.compressed);
+    return data !== null ? { data, savedAt: record.savedAt } : null;
+  }
+  if (record.data !== undefined) {
+    return { data: record.data, savedAt: record.savedAt };
+  }
+  return null;
 }
 
 export async function saveQueryClientSnapshot(queryClient: QueryClient): Promise<void> {
@@ -248,11 +281,15 @@ export async function saveQueryClientSnapshot(queryClient: QueryClient): Promise
   if (!dehydratedState.queries.length) return;
 
   const savedAt = Date.now();
+  const compressed = await gzipCompressJson(dehydratedState);
+  const record: QuerySnapshotRecord = compressed
+    ? { userScope, compressed, encoding: 'gzip', savedAt }
+    : { userScope, dehydratedState, savedAt };
+
   await new Promise<void>((resolve) => {
     try {
       const tx = db.transaction(QUERY_STORE, 'readwrite');
       const store = tx.objectStore(QUERY_STORE);
-      const record: QuerySnapshotRecord = { userScope, dehydratedState, savedAt };
       store.put(record);
       tx.oncomplete = () => {
         writeStoredLastSynced(userScope, savedAt);
@@ -274,31 +311,37 @@ export async function restoreQueryClientSnapshot(queryClient: QueryClient): Prom
   const db = await openOfflineDb();
   if (!db) return readStoredLastSynced(userScope);
 
-  return new Promise((resolve) => {
+  const record = await new Promise<QuerySnapshotRecord | undefined>((resolve) => {
     try {
       const tx = db.transaction(QUERY_STORE, 'readonly');
       const store = tx.objectStore(QUERY_STORE);
       const req = store.get(userScope);
-      req.onsuccess = () => {
-        const result = req.result as QuerySnapshotRecord | undefined;
-        if (result?.dehydratedState) {
-          try {
-            hydrate(queryClient, result.dehydratedState);
-            writeStoredLastSynced(userScope, result.savedAt);
-            useOfflineStore.getState().refreshLastSyncedFromStorage();
-            resolve(result.savedAt);
-            return;
-          } catch {
-            // ignore corrupt snapshot
-          }
-        }
-        resolve(readStoredLastSynced(userScope));
-      };
-      req.onerror = () => resolve(readStoredLastSynced(userScope));
+      req.onsuccess = () => resolve(req.result as QuerySnapshotRecord | undefined);
+      req.onerror = () => resolve(undefined);
     } catch {
-      resolve(readStoredLastSynced(userScope));
+      resolve(undefined);
     }
   });
+
+  if (record) {
+    const state =
+      record.encoding === 'gzip' && record.compressed
+        ? await gzipDecompressJson<DehydratedState>(record.compressed)
+        : record.dehydratedState ?? null;
+
+    if (state) {
+      try {
+        hydrate(queryClient, state);
+        writeStoredLastSynced(userScope, record.savedAt);
+        useOfflineStore.getState().refreshLastSyncedFromStorage();
+        return record.savedAt;
+      } catch {
+        // ignore corrupt snapshot
+      }
+    }
+  }
+
+  return readStoredLastSynced(userScope);
 }
 
 export async function clearUserOfflineCache(scope = getUserCacheScope()): Promise<void> {

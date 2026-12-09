@@ -1,3 +1,5 @@
+import gzip
+import json
 from datetime import date, timedelta
 from decimal import Decimal
 from django.contrib.auth.models import User
@@ -331,3 +333,21 @@ class PredictiveModelsTests(TestCase):
         self.assertEqual(hr_client.patch(f'/api/payroll/{payroll.id}/', {'basic_salary': 9000}, format='json').status_code, 200)
         self.assertEqual(hr_client.post(f'/api/reset-password/{target_emp.id}/', {'manual_password': 'NewPassword123'}).status_code, 200)
         self.assertEqual(hr_client.delete(f'/api/employees/{target_emp.id}/').status_code, 204)
+
+    def test_gzip_compression_and_locations_gz(self):
+        from employees.views import _load_philippine_locations
+
+        locations = _load_philippine_locations()
+        self.assertIsInstance(locations, dict)
+        self.assertGreater(len(locations), 0)
+
+        admin_user = User.objects.create_superuser('gzipadmin', 'gzip@example.com', 'pass12345')
+        client = APIClient()
+        client.force_authenticate(user=admin_user)
+
+        resp = client.get('/api/employees/', HTTP_ACCEPT_ENCODING='gzip')
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.headers.get('Content-Encoding'), 'gzip')
+        payload = json.loads(gzip.decompress(resp.content).decode('utf-8'))
+        self.assertIsInstance(payload, list)
+        self.assertGreater(len(payload), 0)

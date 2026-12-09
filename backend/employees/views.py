@@ -16,6 +16,7 @@ from django.db.models import Count, Prefetch, Q
 from django.http import HttpResponse, Http404
 import os
 import json
+import gzip
 from .models import Hub, Employee, EditRequest, LeaveRequest, Attendance, ManualAttendance, LiveLocation, Payroll, EmployeeDocument, ActivityLog, SecurityAlert, HRPermission, SavedImage, PaymentAccount
 
 
@@ -187,13 +188,17 @@ class HubViewSet(viewsets.ModelViewSet):
 _PHILIPPINE_LOCATIONS_CACHE = None
 
 def _load_philippine_locations():
-    """Load the philippine_locations.json file once and cache it in memory."""
+    """Load philippine_locations (preferring gzipped .json.gz) once and cache it in memory."""
     global _PHILIPPINE_LOCATIONS_CACHE
     if _PHILIPPINE_LOCATIONS_CACHE is not None:
         return _PHILIPPINE_LOCATIONS_CACHE
     try:
+        gz_path = os.path.join(settings.BASE_DIR, 'philippine_locations.json.gz')
         locations_path = os.path.join(settings.BASE_DIR, 'philippine_locations.json')
-        if os.path.exists(locations_path):
+        if os.path.exists(gz_path):
+            with gzip.open(gz_path, 'rt', encoding='utf-8') as f:
+                _PHILIPPINE_LOCATIONS_CACHE = json.load(f)
+        elif os.path.exists(locations_path):
             with open(locations_path, 'r', encoding='utf-8') as f:
                 _PHILIPPINE_LOCATIONS_CACHE = json.load(f)
         else:
@@ -231,11 +236,15 @@ class MetaView(APIView):
                 return Response({'detail': 'Not found'}, status=status.HTTP_404_NOT_FOUND)
             if key == 'positions' and not meta_data['positions']:
                 meta_data['positions'] = ['Rider', 'Courier', 'HR', 'Admin']
-            return Response(meta_data[key])
+            resp = Response(meta_data[key])
+            resp['Cache-Control'] = 'private, max-age=3600'
+            return resp
 
         if not meta_data['positions']:
             meta_data['positions'] = ['Rider', 'Courier', 'HR', 'Admin']
-        return Response(meta_data)
+        resp = Response(meta_data)
+        resp['Cache-Control'] = 'private, max-age=3600'
+        return resp
 
 class EmployeeViewSet(viewsets.ModelViewSet):
     """ViewSet for viewing and editing employees"""
