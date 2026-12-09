@@ -90,7 +90,7 @@ export default function HubsEmployeeChart({ hubsData = [], employees = [], data 
   return (
     <div ref={containerRef} className="w-full overflow-x-auto overflow-y-hidden thin-scrollbar pb-2">
       <div style={{ minWidth: Math.max(filteredDataset.length * 160, 400) }}>
-        <ResponsiveContainer width="100%" height={360}>
+        <ResponsiveContainer width="100%" height={360} debounce={150}>
           <BarChart
             data={filteredDataset}
             margin={{ top: 8, right: 16, left: 8, bottom: 60 }}
@@ -122,10 +122,10 @@ export default function HubsEmployeeChart({ hubsData = [], employees = [], data 
               }}
             />
             <Tooltip content={<CustomTooltip />} cursor={{ fill: isDarkMode ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.04)' }} />
-            <Bar dataKey="Active" fill="#22C55E" radius={[3, 3, 0, 0]} maxBarSize={28} />
-            <Bar dataKey="AWOL" fill="#F59E0B" radius={[3, 3, 0, 0]} maxBarSize={28} />
-            <Bar dataKey="Resign" fill="#6B7280" radius={[3, 3, 0, 0]} maxBarSize={28} />
-            <Bar dataKey="Blacklist" fill="#EF4444" radius={[3, 3, 0, 0]} maxBarSize={28} />
+            <Bar dataKey="Active" fill="#22C55E" radius={[3, 3, 0, 0]} maxBarSize={28} isAnimationActive={false} />
+            <Bar dataKey="AWOL" fill="#F59E0B" radius={[3, 3, 0, 0]} maxBarSize={28} isAnimationActive={false} />
+            <Bar dataKey="Resign" fill="#6B7280" radius={[3, 3, 0, 0]} maxBarSize={28} isAnimationActive={false} />
+            <Bar dataKey="Blacklist" fill="#EF4444" radius={[3, 3, 0, 0]} maxBarSize={28} isAnimationActive={false} />
           </BarChart>
         </ResponsiveContainer>
       </div>

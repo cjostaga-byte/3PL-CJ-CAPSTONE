@@ -374,9 +374,9 @@ export const AdminDashboardOverview = () => {
           <div className="flex-1 flex items-center gap-3">
             <div className="w-14 h-14 relative shrink-0">
               {isLoading ? <Skeleton className="w-full h-full rounded-full" /> : (
-                <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                <ResponsiveContainer width="100%" height="100%" minWidth={0} debounce={150}>
                   <PieChart>
-                    <Pie data={empStatusData.length ? empStatusData : [{ value: 1, color: '#e5e7eb' }]} cx="50%" cy="50%" innerRadius={18} outerRadius={28} dataKey="value" stroke="none">
+                    <Pie isAnimationActive={false} data={empStatusData.length ? empStatusData : [{ value: 1, color: '#e5e7eb' }]} cx="50%" cy="50%" innerRadius={18} outerRadius={28} dataKey="value" stroke="none">
                       {(empStatusData.length ? empStatusData : [{ color: '#e5e7eb' }]).map((entry: any, index: number) => (
                         <Cell key={`cell-${index}`} fill={entry.color} />
                       ))}
@@ -508,7 +508,7 @@ export const AdminDashboardOverview = () => {
           </h3>
           <div className="h-48">
             {isLoading ? <Skeleton className="w-full h-full" /> : (
-              <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+              <ResponsiveContainer width="100%" height="100%" minWidth={0} debounce={150}>
                 <AreaChart data={attendanceTrend} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
                   <defs>
                     <linearGradient id="presentGrad" x1="0" y1="0" x2="0" y2="1">
@@ -525,10 +525,10 @@ export const AdminDashboardOverview = () => {
                   <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 10, fill: '#6b7280' }} />
                   <Tooltip contentStyle={{ fontSize: '11px', borderRadius: '8px' }} />
                   <Legend iconType="circle" wrapperStyle={{ fontSize: '10px', paddingTop: '4px' }} />
-                  <Area type="monotone" dataKey="present" stroke="#22C55E" strokeWidth={2} fill="url(#presentGrad)" name="Present" />
-                  <Area type="monotone" dataKey="absent" stroke="#EF4444" strokeWidth={1.5} fill="url(#absentGrad)" name="Absent" />
-                  <Line type="monotone" dataKey="late" stroke="#F59E0B" strokeWidth={1.5} dot={false} name="Late" />
-                  <Line type="monotone" dataKey="onLeave" stroke="#3B82F6" strokeWidth={1.5} dot={false} name="On Leave" />
+                  <Area isAnimationActive={false} type="monotone" dataKey="present" stroke="#22C55E" strokeWidth={2} fill="url(#presentGrad)" name="Present" />
+                  <Area isAnimationActive={false} type="monotone" dataKey="absent" stroke="#EF4444" strokeWidth={1.5} fill="url(#absentGrad)" name="Absent" />
+                  <Line isAnimationActive={false} type="monotone" dataKey="late" stroke="#F59E0B" strokeWidth={1.5} dot={false} name="Late" />
+                  <Line isAnimationActive={false} type="monotone" dataKey="onLeave" stroke="#3B82F6" strokeWidth={1.5} dot={false} name="On Leave" />
                 </AreaChart>
               </ResponsiveContainer>
             )}
@@ -545,9 +545,10 @@ export const AdminDashboardOverview = () => {
             <div className="flex items-center gap-3">
               <div className="w-24 h-24 relative shrink-0">
                 {isLoading ? <Skeleton className="w-full h-full rounded-full" /> : (
-                  <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                  <ResponsiveContainer width="100%" height="100%" minWidth={0} debounce={150}>
                     <PieChart>
                       <Pie
+                        isAnimationActive={false}
                         data={attApprovalData.length ? attApprovalData : [{ name: 'No Data', value: 1, color: '#e5e7eb' }]}
                         cx="50%" cy="50%"
                         innerRadius={28} outerRadius={42}
@@ -586,9 +587,10 @@ export const AdminDashboardOverview = () => {
             <div className="flex items-center gap-3">
               <div className="w-20 h-20 relative shrink-0">
                 {isLoading ? <Skeleton className="w-full h-full rounded-full" /> : (
-                  <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                  <ResponsiveContainer width="100%" height="100%" minWidth={0} debounce={150}>
                     <PieChart>
                       <Pie
+                        isAnimationActive={false}
                         data={leaveOverviewData.length ? leaveOverviewData : [{ name: 'No Data', value: 1, color: '#e5e7eb' }]}
                         cx="50%" cy="50%"
                         innerRadius={22} outerRadius={36}
@@ -648,7 +650,7 @@ export const AdminDashboardOverview = () => {
               const maxActive = Math.max(...chartData.map((d: { value: number }) => d.value), 1);
               const barSize = calcBarSize(chartData.length);
               return (
-                <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                <ResponsiveContainer width="100%" height="100%" minWidth={0} debounce={150}>
                   <BarChart
                     data={chartData}
                     layout="vertical"
@@ -681,6 +683,7 @@ export const AdminDashboardOverview = () => {
                     />
                     <Tooltip content={<HubChartTooltip />} cursor={{ fill: 'rgba(34,197,94,0.06)' }} />
                     <Bar
+                      isAnimationActive={false}
                       dataKey="value"
                       fill="url(#activeBarGrad)"
                       radius={[0, 6, 6, 0]}
@@ -716,7 +719,7 @@ export const AdminDashboardOverview = () => {
               const chartData = awolResignBlacklist.slice(0, 8);
               const barSize = calcBarSize(chartData.length);
               return (
-                <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                <ResponsiveContainer width="100%" height="100%" minWidth={0} debounce={150}>
                   <BarChart
                     data={chartData}
                     layout="vertical"
@@ -741,9 +744,9 @@ export const AdminDashboardOverview = () => {
                       tickFormatter={(v: string) => truncateHubName(v, 18)}
                     />
                     <Tooltip content={<HubChartTooltip />} cursor={{ fill: 'rgba(243,244,246,0.5)' }} />
-                    <Bar dataKey="AWOL" stackId="status" fill="#F97316" barSize={barSize} name="AWOL" />
-                    <Bar dataKey="Resign" stackId="status" fill="#6B7280" barSize={barSize} name="Resign" />
-                    <Bar dataKey="Blacklist" stackId="status" fill="#EF4444" barSize={barSize} name="Blacklist" radius={[0, 6, 6, 0]} />
+                    <Bar isAnimationActive={false} dataKey="AWOL" stackId="status" fill="#F97316" barSize={barSize} name="AWOL" />
+                    <Bar isAnimationActive={false} dataKey="Resign" stackId="status" fill="#6B7280" barSize={barSize} name="Resign" />
+                    <Bar isAnimationActive={false} dataKey="Blacklist" stackId="status" fill="#EF4444" barSize={barSize} name="Blacklist" radius={[0, 6, 6, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               );
@@ -769,7 +772,7 @@ export const AdminDashboardOverview = () => {
                 No overtime data this month
               </div>
             ) : (
-              <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+              <ResponsiveContainer width="100%" height="100%" minWidth={0} debounce={150}>
                 <BarChart data={topHubsOvertime.slice(0, 6)} layout="vertical" margin={{ top: 0, right: 36, left: 0, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#e5e7eb" opacity={0.5} />
                   <XAxis type="number" hide />
@@ -869,7 +872,7 @@ export const AdminDashboardOverview = () => {
                 No payslip data available
               </div>
             ) : (
-              <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+              <ResponsiveContainer width="100%" height="100%" minWidth={0} debounce={150}>
                 <AreaChart data={payslipTrendData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
                   <defs>
                     <linearGradient id="payGrad" x1="0" y1="0" x2="0" y2="1">
@@ -881,7 +884,7 @@ export const AdminDashboardOverview = () => {
                   <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fontSize: 9, fill: 'currentColor' }} className="text-gray-950 dark:text-gray-400 font-semibold" />
                   <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 9, fill: 'currentColor' }} className="text-gray-950 dark:text-gray-400 font-semibold" />
                   <Tooltip contentStyle={{ fontSize: '11px', borderRadius: '8px' }} formatter={(val: any) => [`₱${Number(val).toLocaleString('en-US', { minimumFractionDigits: 2 })}`, 'Total Net Pay']} />
-                  <Area type="monotone" dataKey="value" stroke="#3B82F6" strokeWidth={2} fill="url(#payGrad)" name="Total Net Pay" />
+                  <Area isAnimationActive={false} type="monotone" dataKey="value" stroke="#3B82F6" strokeWidth={2} fill="url(#payGrad)" name="Total Net Pay" />
                 </AreaChart>
               </ResponsiveContainer>
             )}
@@ -899,7 +902,7 @@ export const AdminDashboardOverview = () => {
                 No payroll data by delivery center
               </div>
             ) : (
-              <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+              <ResponsiveContainer width="100%" height="100%" minWidth={0} debounce={150}>
                 <BarChart data={hubTotalPayData.slice(0, 6)} layout="vertical" margin={{ top: 0, right: 30, left: 0, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#e5e7eb" opacity={0.5} />
                   <XAxis type="number" hide />
@@ -934,7 +937,7 @@ export const AdminDashboardOverview = () => {
                 No top paid employee data
               </div>
             ) : (
-              <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+              <ResponsiveContainer width="100%" height="100%" minWidth={0} debounce={150}>
                 <BarChart data={highestPaidData.slice(0, 6)} layout="vertical" margin={{ top: 0, right: 30, left: 0, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#e5e7eb" opacity={0.5} />
                   <XAxis type="number" hide />
@@ -957,6 +960,7 @@ export const AdminDashboardOverview = () => {
                     );
                   }} />
                   <Bar
+                    isAnimationActive={false}
                     dataKey="amount"
                     fill="#F59E0B" radius={[0, 4, 4, 0]} barSize={10}
                     label={{ position: 'right', fill: 'currentColor', fontSize: 9, formatter: (val: any) => `₱${Math.round(val / 1000)}k`, className: 'text-gray-955 dark:text-gray-300 font-bold' }}

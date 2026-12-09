@@ -41,11 +41,17 @@ const FitBoundsComponent = ({
       mapHubs.map((hub) => getCoords(hub))
     );
 
-    if (bounds.isValid()) {
-      map.fitBounds(bounds, {
-        padding: [50, 50],
-      });
-    }
+    if (!bounds.isValid()) return;
+    const rafId = requestAnimationFrame(() => {
+      try {
+        map.fitBounds(bounds, {
+          padding: [50, 50],
+        });
+      } catch {
+        // ignore if map unmounted
+      }
+    });
+    return () => cancelAnimationFrame(rafId);
   }, [map, mapHubs, getCoords]);
 
   return null;

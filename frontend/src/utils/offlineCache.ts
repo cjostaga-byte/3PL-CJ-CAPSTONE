@@ -25,6 +25,17 @@ interface QuerySnapshotRecord {
   savedAt: number;
 }
 
+export function scheduleIdleTask(fn: () => void, timeoutMs = 2000): () => void {
+  if (typeof window !== 'undefined' && typeof (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback === 'function') {
+    const idleId = (window as Window & { requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => number; cancelIdleCallback?: (id: number) => void }).requestIdleCallback(fn, { timeout: timeoutMs });
+    return () => {
+      (window as Window & { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback?.(idleId);
+    };
+  }
+  const timerId = setTimeout(fn, 80);
+  return () => clearTimeout(timerId);
+}
+
 async function gzipCompressJson(value: unknown): Promise<ArrayBuffer | null> {
   if (typeof CompressionStream === 'undefined' || typeof Blob === 'undefined') return null;
   try {

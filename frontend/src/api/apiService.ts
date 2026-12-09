@@ -4,6 +4,7 @@ import {
   getCachedApiResponse,
   isCacheableGetConfig,
   saveCachedApiResponse,
+  scheduleIdleTask,
   useOfflineStore,
 } from '@/utils/offlineCache';
 
@@ -92,7 +93,11 @@ apiClient.interceptors.response.use(
       isCacheableGetConfig(response.config) &&
       !response.headers?.['x-offline-cache']
     ) {
-      void saveCachedApiResponse(response.config, response.data);
+      const cfg = response.config;
+      const payload = response.data;
+      scheduleIdleTask(() => {
+        void saveCachedApiResponse(cfg, payload);
+      }, 1500);
       useOfflineStore.getState().markLiveSyncSuccess();
     }
     return response;

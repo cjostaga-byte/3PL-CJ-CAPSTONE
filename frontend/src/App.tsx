@@ -8,6 +8,7 @@ import { useAuthStore } from '@/context/authStore';
 import {
   restoreQueryClientSnapshot,
   saveQueryClientSnapshot,
+  scheduleIdleTask,
   useOfflineStore,
 } from '@/utils/offlineCache';
 
@@ -320,15 +321,22 @@ function OfflineCacheGate({ children }: { children: React.ReactNode }) {
     };
   }, [isAuthenticated, user?.id]);
 
-  // Persist successful query results to IndexedDB & sync automatically when back online
+  // Persist successful query results to IndexedDB when idle & sync automatically when back online
   useEffect(() => {
     let saveTimer: ReturnType<typeof setTimeout> | null = null;
+    let cancelIdle: (() => void) | null = null;
     const scheduleSave = () => {
       if (!isAuthenticated) return;
       if (saveTimer) clearTimeout(saveTimer);
+      if (cancelIdle) {
+        cancelIdle();
+        cancelIdle = null;
+      }
       saveTimer = setTimeout(() => {
-        void saveQueryClientSnapshot(queryClient);
-      }, 600);
+        cancelIdle = scheduleIdleTask(() => {
+          void saveQueryClientSnapshot(queryClient);
+        }, 3000);
+      }, 1200);
     };
 
     const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
@@ -369,6 +377,7 @@ function OfflineCacheGate({ children }: { children: React.ReactNode }) {
 
     return () => {
       if (saveTimer) clearTimeout(saveTimer);
+      if (cancelIdle) cancelIdle();
       unsubscribe();
       document.removeEventListener('visibilitychange', handleFlush);
       window.removeEventListener('pagehide', handlePageHide);
