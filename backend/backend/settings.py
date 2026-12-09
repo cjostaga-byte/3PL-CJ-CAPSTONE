@@ -157,6 +157,8 @@ else:
             ssl_require=False if _ssl_in_url else _DB_SSL_REQUIRE,
         )
     }
+    DATABASES['default'].setdefault('OPTIONS', {})
+    DATABASES['default']['OPTIONS'].setdefault('connect_timeout', 10)
 
 CSRF_TRUSTED_ORIGINS = [
     "https://*.vercel.app",
@@ -173,6 +175,15 @@ if _CSRF_TRUSTED_ORIGINS_ENV:
     CSRF_TRUSTED_ORIGINS.extend([origin.strip() for origin in _CSRF_TRUSTED_ORIGINS_ENV.split(',') if origin.strip() not in CSRF_TRUSTED_ORIGINS])
 # Password validation
 # https://docs.djangoproject.com/en/4.2/ref/settings/#auth-password-validators
+
+PASSWORD_HASHERS = [
+    'backend.hashers.FastPBKDF2PasswordHasher',
+    'django.contrib.auth.hashers.PBKDF2PasswordHasher',
+    'django.contrib.auth.hashers.PBKDF2SHA1PasswordHasher',
+    'django.contrib.auth.hashers.Argon2PasswordHasher',
+    'django.contrib.auth.hashers.BCryptSHA256PasswordHasher',
+    'django.contrib.auth.hashers.ScryptPasswordHasher',
+]
 
 AUTH_PASSWORD_VALIDATORS = [
     {

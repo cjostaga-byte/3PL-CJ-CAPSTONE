@@ -14,9 +14,16 @@ def absolute_media_url(request, relative_url):
         rel = f'/{rel}'
     if request:
         try:
-            return request.build_absolute_uri(rel)
+            base = getattr(request, '_cached_base_url', None)
+            if base is None:
+                base = f'{request.scheme}://{request.get_host()}'
+                request._cached_base_url = base
+            return f'{base}{rel}'
         except Exception:
-            pass
+            try:
+                return request.build_absolute_uri(rel)
+            except Exception:
+                pass
     base = getattr(settings, 'PUBLIC_SITE_URL', '') or ''
     if base:
         return f'{base.rstrip("/")}{rel}'

@@ -1,4 +1,5 @@
-from rest_framework import viewsets, status
+from rest_framework import viewsets, status, serializers as drf_serializers
+from .media_urls import absolute_media_url
 from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.exceptions import PermissionDenied
@@ -1037,7 +1038,72 @@ class AttendanceViewSet(viewsets.ModelViewSet):
     """ViewSet for attendance records - clock in/out with images"""
     serializer_class = AttendanceSerializer
     permission_classes = [IsAuthenticated]
-    pagination_class = None
+    pagination_class = FlexibleEmployeePagination
+
+    def _serialize_attendance_fast(self, rows, request):
+        dt_repr = drf_serializers.DateTimeField().to_representation
+        results = []
+        for obj in rows:
+            emp = obj.employee
+            hub = getattr(emp, 'hub', None) if emp else None
+            prefetched = getattr(obj, '_prefetched_objects_cache', {}).get('saved_images')
+            saved_in = None
+            saved_out = None
+            if prefetched:
+                for img in prefetched:
+                    if img.image_type == 'clock_in' and saved_in is None:
+                        saved_in = img
+                    elif img.image_type == 'clock_out' and saved_out is None:
+                        saved_out = img
+
+            perm_in = absolute_media_url(request, f"/api/saved-images/{saved_in.id}/") if saved_in else None
+            perm_out = absolute_media_url(request, f"/api/saved-images/{saved_out.id}/") if saved_out else None
+            ci_img = perm_in or (absolute_media_url(request, obj.clock_in_image.url) if obj.clock_in_image else None)
+            co_img = perm_out or (absolute_media_url(request, obj.clock_out_image.url) if obj.clock_out_image else None)
+
+            ci_time = obj.clock_in_time
+            co_time = obj.clock_out_time
+            total_hours = round((co_time - ci_time).total_seconds() / 3600, 2) if (ci_time and co_time) else 0
+
+            ci_lat = obj.clock_in_latitude
+            ci_lng = obj.clock_in_longitude
+            co_lat = obj.clock_out_latitude
+            co_lng = obj.clock_out_longitude
+
+            results.append({
+                'id': obj.id,
+                'employee': obj.employee_id,
+                'employee_name': emp.full_name if emp else None,
+                'jtp_code': emp.jtp_code if emp else None,
+                'hub_name': hub.name if hub else None,
+                'city': hub.city if hub else None,
+                'date': obj.date.isoformat() if obj.date else None,
+                'status': obj.status,
+                'clock_in_time': dt_repr(ci_time) if ci_time else None,
+                'clock_out_time': dt_repr(co_time) if co_time else None,
+                'clock_in_image': ci_img,
+                'clock_out_image': co_img,
+                'permanent_clock_in_image_url': perm_in,
+                'permanent_clock_out_image_url': perm_out,
+                'clock_in_latitude': str(ci_lat) if ci_lat is not None else None,
+                'clock_in_longitude': str(ci_lng) if ci_lng is not None else None,
+                'clock_out_latitude': str(co_lat) if co_lat is not None else None,
+                'clock_out_longitude': str(co_lng) if co_lng is not None else None,
+                'clock_in_location': {'latitude': float(ci_lat), 'longitude': float(ci_lng)} if (ci_lat and ci_lng) else None,
+                'clock_out_location': {'latitude': float(co_lat), 'longitude': float(co_lng)} if (co_lat and co_lng) else None,
+                'total_hours': total_hours,
+                'is_approved': obj.is_approved,
+                'approved_by': obj.approved_by.username if obj.approved_by else None,
+                'approved_at': dt_repr(obj.approved_at) if obj.approved_at else None,
+            })
+        return results
+
+    def list(self, request, *args, **kwargs):
+        queryset = self.filter_queryset(self.get_queryset())
+        page = self.paginate_queryset(queryset)
+        if page is not None:
+            return self.get_paginated_response(self._serialize_attendance_fast(page, request))
+        return Response(self._serialize_attendance_fast(queryset, request))
     
     def get_queryset(self):
         queryset = Attendance.objects.exclude(
@@ -1651,7 +1717,43 @@ class ManualAttendanceViewSet(viewsets.ModelViewSet):
     """ViewSet for manual attendance records entered or imported separately from automatic clock-ins."""
     serializer_class = ManualAttendanceSerializer
     permission_classes = [IsAuthenticated]
-    pagination_class = None
+    pagination_class = FlexibleEmployeePagination
+
+    def _serialize_manual_attendance_fast(self, rows, request):
+        dt_repr = drf_serializers.DateTimeField().to_representation
+        results = []
+        for obj in rows:
+            emp = obj.employee
+            hub = getattr(emp, 'hub', None) if emp else None
+            ci_img = absolute_media_url(request, obj.clock_in_image.url) if obj.clock_in_image else (obj.photo_url or None)
+            co_img = absolute_media_url(request, obj.clock_out_image.url) if obj.clock_out_image else None
+            results.append({
+                'id': obj.id,
+                'employee': obj.employee_id,
+                'employee_name': emp.full_name if emp else None,
+                'employee_id': emp.employee_id if emp else None,
+                'jtp_code': emp.jtp_code if emp else None,
+                'hub': hub.id if hub else None,
+                'hub_name': hub.name if hub else None,
+                'date': obj.date.isoformat() if obj.date else None,
+                'status': obj.status,
+                'clock_in_time': dt_repr(obj.clock_in_time) if obj.clock_in_time else None,
+                'clock_out_time': dt_repr(obj.clock_out_time) if obj.clock_out_time else None,
+                'clock_in_image': ci_img,
+                'clock_out_image': co_img,
+                'photo_url': obj.photo_url,
+                'is_approved': obj.is_approved,
+                'created_at': dt_repr(obj.created_at) if obj.created_at else None,
+                'updated_at': dt_repr(obj.updated_at) if obj.updated_at else None,
+            })
+        return results
+
+    def list(self, request, *args, **kwargs):
+        queryset = self.filter_queryset(self.get_queryset())
+        page = self.paginate_queryset(queryset)
+        if page is not None:
+            return self.get_paginated_response(self._serialize_manual_attendance_fast(page, request))
+        return Response(self._serialize_manual_attendance_fast(queryset, request))
 
     def get_queryset(self):
         queryset = ManualAttendance.objects.exclude(
@@ -3005,10 +3107,18 @@ class LoginView(APIView):
         if not username or not password:
             return Response({'error': 'Username and password are required'}, status=status.HTTP_400_BAD_REQUEST)
 
-        # Fallback: look up user by username or email to fetch actual username for tracking key
-        account = User.objects.filter(username=username).first()
+        # Single-query lookup for User + Employee + Hub + HRPermission + profile image
+        user_qs = User.objects.select_related(
+            'employee', 'employee__hub', 'employee__hr_permissions'
+        ).prefetch_related(
+            Prefetch(
+                'employee__saved_images',
+                queryset=SavedImage.objects.filter(image_type='profile').order_by('-id').only('id', 'image_type', 'employee_id'),
+            )
+        )
+        account = user_qs.filter(username=username).first()
         if not account:
-            account = User.objects.filter(email=username).first()
+            account = user_qs.filter(email=username).first()
 
         if not account:
             return Response({'error': 'Account did not exist'}, status=status.HTTP_400_BAD_REQUEST)
@@ -3019,14 +3129,17 @@ class LoginView(APIView):
         tracking_key = account.username
 
         # Determine user role (only apply cooldowns to HR and Employee accounts, not Admin)
-        is_target_role = True
         try:
-            employee = Employee.objects.get(user=account)
+            employee = account.employee
+        except Employee.DoesNotExist:
+            employee = None
+
+        is_target_role = True
+        if employee is not None:
             if employee.role.lower() == 'admin':
                 is_target_role = False
-        except Employee.DoesNotExist:
-            if account.is_superuser:
-                is_target_role = False
+        elif account.is_superuser:
+            is_target_role = False
 
         # Retrieve cooldown information if applicable
         attempt_info = self.failed_attempts.get(tracking_key, {
@@ -3051,15 +3164,13 @@ class LoginView(APIView):
                     status=status.HTTP_403_FORBIDDEN
                 )
 
-        # Attempt authentication
-        user = authenticate(username=account.username, password=password)
+        # Verify password directly on preloaded account (upgrades 720k -> 150k hash transparently)
+        password_valid = account.check_password(password)
         client_ip = self.get_client_ip(request)
 
-        if user and user.is_active:
-            try:
-                employee = Employee.objects.select_related('hub', 'user', 'hr_permissions').prefetch_related(
-                    Prefetch('saved_images', queryset=SavedImage.objects.filter(image_type='profile').only('id', 'image_type', 'employee_id'))
-                ).get(user=user)
+        if password_valid and account.is_active:
+            user = account
+            if employee is not None:
                 role = employee.role
                 # Check can_login restriction
                 if not employee.can_login:
@@ -3078,8 +3189,7 @@ class LoginView(APIView):
                         {'error': 'Account has been disabled by administrator'},
                         status=status.HTTP_403_FORBIDDEN
                     )
-            except Employee.DoesNotExist:
-                employee = None
+            else:
                 role = 'Admin' if user.is_superuser else 'HR' if user.is_staff else 'Employee'
 
             # Reset attempts on successful login
@@ -3135,11 +3245,6 @@ class LoginView(APIView):
             self.failed_attempts[tracking_key] = attempt_info
             failed_count = new_count
 
-        try:
-            employee = Employee.objects.get(user=account)
-        except Employee.DoesNotExist:
-            employee = None
-
         alert_type = 'failed_login'
         severity = 'low'
         if failed_count >= self.MAX_FAILED_ATTEMPTS:
@@ -3193,7 +3298,17 @@ class CurrentUserView(APIView):
     def get(self, request):
         user = request.user
         try:
-            employee = Employee.objects.get(user=user)
+            employee = (
+                Employee.objects
+                .select_related('hub', 'user', 'hr_permissions')
+                .prefetch_related(
+                    Prefetch(
+                        'saved_images',
+                        queryset=SavedImage.objects.filter(image_type='profile').order_by('-id').only('id', 'image_type', 'employee_id'),
+                    )
+                )
+                .get(user=user)
+            )
             role = employee.role
             employee_data = EmployeeSerializer(employee, context={'request': request}).data
         except Employee.DoesNotExist:
@@ -3213,23 +3328,23 @@ class CurrentUserView(APIView):
 
 class EmployeeStatsView(APIView):
     def get(self, request):
-        total = Employee.objects.count()
-        active = Employee.objects.filter(status='Active').count()
-        resign = Employee.objects.filter(status='Resign').count()
-        awol = Employee.objects.filter(status='AWOL').count()
-        blacklist = Employee.objects.filter(status='Blacklist').count()
-        
-        full_time = Employee.objects.filter(employment_type='Full-time').count()
-        ocw = Employee.objects.filter(employment_type='OCW').count()
-        
+        agg = Employee.objects.aggregate(
+            total=Count('id'),
+            active=Count('id', filter=Q(status='Active')),
+            resign=Count('id', filter=Q(status='Resign')),
+            awol=Count('id', filter=Q(status='AWOL')),
+            blacklist=Count('id', filter=Q(status='Blacklist')),
+            fullTime=Count('id', filter=Q(employment_type='Full-time')),
+            ocw=Count('id', filter=Q(employment_type='OCW')),
+        )
         return Response({
-            'total': total,
-            'active': active,
-            'resign': resign,
-            'awol': awol,
-            'blacklist': blacklist,
-            'fullTime': full_time,
-            'ocw': ocw,
+            'total': agg['total'] or 0,
+            'active': agg['active'] or 0,
+            'resign': agg['resign'] or 0,
+            'awol': agg['awol'] or 0,
+            'blacklist': agg['blacklist'] or 0,
+            'fullTime': agg['fullTime'] or 0,
+            'ocw': agg['ocw'] or 0,
         })
 
 @api_view(['POST'])
@@ -3892,7 +4007,9 @@ class DashboardAnalyticsView(APIView):
 
         # ── 1. Status & Employment Type Counts (Single Aggregate Query) ──
         base_emp_qs = filter_employees(Employee.objects.all())
-        hubs_qs = filter_hubs(Hub.objects.all())
+        hubs_list = list(filter_hubs(Hub.objects.all().order_by('name')))
+        hub_ids = [h.id for h in hubs_list]
+        hub_by_name = {h.name: h for h in hubs_list}
 
         status_agg = base_emp_qs.aggregate(
             total=Count('id'),
@@ -3906,7 +4023,7 @@ class DashboardAnalyticsView(APIView):
 
         total_employees_count = status_agg['total'] or 0
         active_count = status_agg['active'] or 0
-        total_hubs_count = hubs_qs.count()
+        total_hubs_count = len(hubs_list)
 
         employee_status_counts = {
             'Active': active_count,
@@ -3983,7 +4100,7 @@ class DashboardAnalyticsView(APIView):
         )
         hub_active_counts = [
             {'hub_name': h.name, 'active_count': active_by_hub.get(h.name, 0)}
-            for h in hubs_qs
+            for h in hubs_list
         ]
         hub_active_counts.sort(key=lambda x: x['active_count'], reverse=True)
 
@@ -4038,7 +4155,7 @@ class DashboardAnalyticsView(APIView):
                 'Resign': 0,
                 'Blacklist': 0,
             })
-            for h in hubs_qs
+            for h in hubs_list
         ]
 
         # ── 5. Attendance Approval Status (today) (Single Aggregate Query) ──
@@ -4061,7 +4178,7 @@ class DashboardAnalyticsView(APIView):
         top_hub_name = 'All Hubs'
         if hub_active_counts:
             top_hub_name = hub_active_counts[0]['hub_name']
-            top_hub = hubs_qs.filter(name=top_hub_name).first()
+            top_hub = hub_by_name.get(top_hub_name)
 
         working_days = 0
         cur = thirty_days_ago
@@ -4119,7 +4236,7 @@ class DashboardAnalyticsView(APIView):
         STANDARD_DAY_HOURS = 8
         overtime_records = (
             Attendance.objects.filter(
-                employee__hub__in=hubs_qs,
+                employee__hub_id__in=hub_ids,
                 date__gte=month_start,
                 date__lte=today,
                 clock_in_time__isnull=False,
@@ -4199,8 +4316,7 @@ class DashboardAnalyticsView(APIView):
 
         # ── 10. Online employees ──
         online_ids = _get_online_employee_ids(window_minutes=5)
-        online_qs = filter_employees(Employee.objects.filter(id__in=online_ids))
-        online_count = online_qs.count()
+        online_count = filter_employees(Employee.objects.filter(id__in=online_ids)).count() if online_ids else 0
 
         # ── 11. Payroll / Payslip Analytics per 15 days ──
         payroll_qs = Payroll.objects.all()
@@ -4225,7 +4341,7 @@ class DashboardAnalyticsView(APIView):
         highest_paid_employees = []
         top_payrolls_by_hub = {}
         for row in (
-            Payroll.objects.filter(employee__hub__in=hubs_qs)
+            Payroll.objects.filter(employee__hub_id__in=hub_ids)
             .order_by('employee__hub_id', '-net_pay')
             .values('employee__hub_id', 'employee__firstname', 'employee__lastname', 'net_pay')
         ):
@@ -4233,7 +4349,7 @@ class DashboardAnalyticsView(APIView):
             if hid not in top_payrolls_by_hub:
                 top_payrolls_by_hub[hid] = row
 
-        for hub in hubs_qs:
+        for hub in hubs_list:
             top_row = top_payrolls_by_hub.get(hub.id)
             if top_row:
                 full_name = f"{top_row['employee__firstname'] or ''} {top_row['employee__lastname'] or ''}".strip() or 'N/A'
@@ -4252,14 +4368,14 @@ class DashboardAnalyticsView(APIView):
 
         # ── 13. Total Payroll Pay per Hub (Single GroupBy Query) ──
         hub_total_pay_dict = dict(
-            Payroll.objects.filter(employee__hub__in=hubs_qs)
+            Payroll.objects.filter(employee__hub_id__in=hub_ids)
             .values('employee__hub__name')
             .annotate(total=Sum('net_pay'))
             .values_list('employee__hub__name', 'total')
         )
         hub_total_pay = [
             {'hub_name': h.name, 'total_pay': float(hub_total_pay_dict.get(h.name, 0) or 0)}
-            for h in hubs_qs
+            for h in hubs_list
         ]
         hub_total_pay.sort(key=lambda x: x['total_pay'], reverse=True)
 

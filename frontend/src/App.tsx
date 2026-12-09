@@ -258,7 +258,7 @@ function Heartbeat() {
       }
     };
 
-    const send = async () => {
+    const send = async (skipPermSync = false) => {
       if (typeof navigator !== 'undefined' && !navigator.onLine) return;
       if (typeof document !== 'undefined' && document.hidden) return;
       try {
@@ -266,14 +266,26 @@ function Heartbeat() {
       } catch {
         // ignore
       }
-      await syncUserPermissions();
+      if (!skipPermSync) {
+        await syncUserPermissions();
+      }
     };
 
-    syncUserPermissions();
-    const initTimer = setTimeout(() => { send(); }, 2000);
-    const id = setInterval(send, 45000);
+    let justLoggedIn = false;
+    try {
+      const ts = Number(sessionStorage.getItem('manpolink_just_logged_in_at') || '0');
+      justLoggedIn = ts > 0 && Date.now() - ts < 10000;
+    } catch {
+      justLoggedIn = false;
+    }
+
+    if (!justLoggedIn) {
+      syncUserPermissions();
+    }
+    const initTimer = setTimeout(() => { void send(justLoggedIn); }, 2000);
+    const id = setInterval(() => { void send(false); }, 45000);
     const onVisibilityChange = () => {
-      if (!document.hidden) send();
+      if (!document.hidden) void send(false);
     };
     const onFocus = () => {
       syncUserPermissions();

@@ -436,13 +436,20 @@ class EmployeeSerializer(serializers.ModelSerializer):
         return f"{obj.firstname} {obj.middle_initial} {obj.lastname}".strip()
 
     def _get_profile_saved_image(self, obj):
+        if hasattr(obj, '_cached_profile_saved_image'):
+            return obj._cached_profile_saved_image
         prefetched = getattr(obj, '_prefetched_objects_cache', {}).get('saved_images')
         if prefetched is not None:
+            found = None
             for s in prefetched:
                 if s.image_type == 'profile':
-                    return s
-            return None
-        return obj.saved_images.only('id', 'image_type', 'employee_id').filter(image_type='profile').order_by('-id').first()
+                    found = s
+                    break
+            obj._cached_profile_saved_image = found
+            return found
+        found = obj.saved_images.only('id', 'image_type', 'employee_id').filter(image_type='profile').order_by('-id').first()
+        obj._cached_profile_saved_image = found
+        return found
 
     def get_profile_image_url(self, obj):
         saved = self._get_profile_saved_image(obj)
@@ -886,12 +893,19 @@ class PayrollSerializer(serializers.ModelSerializer):
         return float(deductions)
 
     def _get_total_earnings_decimal(self, obj):
+        if hasattr(obj, '_cached_total_earnings_dec'):
+            return obj._cached_total_earnings_dec
         from decimal import Decimal
-        return Decimal(str(self.get_total_earnings(obj)))
+        val = Decimal(str(self.get_total_earnings(obj)))
+        obj._cached_total_earnings_dec = val
+        return val
 
     def _resolve_gov_rates(self, obj):
         """Return dict of percents for sss/philhealth/pagibig (floats)."""
+        if hasattr(obj, '_cached_gov_rates'):
+            return obj._cached_gov_rates
         FALLBACK = {'sss': 4.5, 'philhealth': 2.75, 'pagibig': 1.0}
+        result = FALLBACK
         try:
             hub = getattr(obj.employee, 'hub', None)
             # Prefer Hub model explicit fields when provided
@@ -900,18 +914,23 @@ class PayrollSerializer(serializers.ModelSerializer):
                 ph = float(getattr(hub, 'philhealth_rate', 0) or 0)
                 pg = float(getattr(hub, 'pagibig_rate', 0) or 0)
                 if s > 0 or ph > 0 or pg > 0:
-                    return {'sss': s or FALLBACK['sss'], 'philhealth': ph or FALLBACK['philhealth'], 'pagibig': pg or FALLBACK['pagibig']}
+                    result = {'sss': s or FALLBACK['sss'], 'philhealth': ph or FALLBACK['philhealth'], 'pagibig': pg or FALLBACK['pagibig']}
+                    obj._cached_gov_rates = result
+                    return result
 
             hub_key = getattr(hub, 'name', None) if hub else None
             cfg = getattr(settings, 'HUB_DEDUCTION_RATES', None)
             default_cfg = getattr(settings, 'DEFAULT_GOV_RATES', None)
             if cfg and hub_key and hub_key in cfg:
-                return cfg.get(hub_key)
+                result = cfg.get(hub_key)
+                obj._cached_gov_rates = result
+                return result
             if default_cfg:
-                return default_cfg
+                result = default_cfg
         except Exception:
             pass
-        return FALLBACK
+        obj._cached_gov_rates = result
+        return result
 
     def _get_effective_percent(self, obj, key):
         """Return payroll stored percent when >0, otherwise resolve from hub/settings fallback."""
@@ -1176,8 +1195,8 @@ class LeaveRequestSerializer(serializers.ModelSerializer):
                     att_saved = getattr(att, '_prefetched_objects_cache', {}).get('saved_images')
                     if att_saved is not None:
                         prefetched_saved.extend([s for s in att_saved if s.image_type == 'leave_attachment'])
+                seen = set()
                 if prefetched_saved:
-                    seen = set()
                     for si in prefetched_saved:
                         filename = si.original_filename or f"file-{si.id}.jpg"
                         url = absolute_media_url(request, f"/api/saved-images/{si.id}/{filename}")
@@ -1185,6 +1204,16 @@ class LeaveRequestSerializer(serializers.ModelSerializer):
                             seen.add(url)
                             items.append(url)
                     return items
+                for att in prefetched_atts:
+                    try:
+                        if att.file:
+                            url = absolute_media_url(request, att.file.url)
+                            if url not in seen:
+                                seen.add(url)
+                                items.append(url)
+                    except Exception:
+                        continue
+                return items
 
             # Fallback DB query (strictly deferring image_data binary BLOBs)
             saved_images = SavedImage.objects.only('id', 'original_filename').filter(

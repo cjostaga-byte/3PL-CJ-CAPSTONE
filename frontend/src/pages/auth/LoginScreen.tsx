@@ -103,6 +103,11 @@ export const LoginScreen = () => {
         setToken(response.token);
         setUser(userWithRole);
         setEmployee(response.employee ?? null);
+        try {
+          sessionStorage.setItem('manpolink_just_logged_in_at', String(Date.now()));
+        } catch {
+          // ignore
+        }
         setIsAuthenticated(true);
 
         success(
