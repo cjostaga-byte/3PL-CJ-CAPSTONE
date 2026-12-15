@@ -78,32 +78,32 @@ def extract_employee_features() -> pd.DataFrame:
     today = timezone.now().date()
     sixty_days_ago = today - timedelta(days=60)
 
-    # Fetch both regular Attendance and ManualAttendance without image BLOBs
-    all_attendance = Attendance.objects.only(
-        'id', 'employee_id', 'date', 'status', 'clock_in_time', 'clock_out_time'
-    ).all()
-    all_manual_attendance = ManualAttendance.objects.only(
-        'id', 'employee_id', 'date', 'status', 'clock_in_time', 'clock_out_time'
-    ).all()
-    all_payroll = Payroll.objects.only(
-        'id', 'employee_id', 'period_end', 'basic_salary', 'overtime_hours', 'lates', 'absences'
-    ).all()
-    all_leaves = LeaveRequest.objects.only('id', 'employee_id', 'start_date').all()
+    # Fetch lightweight tuples via values_list to avoid instantiating thousands of ORM objects
+    all_attendance = Attendance.objects.values_list(
+        'employee_id', 'date', 'status', 'clock_in_time', 'clock_out_time'
+    )
+    all_manual_attendance = ManualAttendance.objects.values_list(
+        'employee_id', 'date', 'status', 'clock_in_time', 'clock_out_time'
+    )
+    all_payroll = Payroll.objects.values_list(
+        'employee_id', 'period_end', 'basic_salary', 'overtime_hours', 'lates', 'absences'
+    )
+    all_leaves = LeaveRequest.objects.values_list('employee_id', 'start_date')
 
     # Merge Attendance & ManualAttendance keyed by (employee_id, date) so same-day entries aren't double-counted
     att_map_by_emp: Dict[int, Dict[Any, Any]] = {}
-    for ma in all_manual_attendance:
-        att_map_by_emp.setdefault(ma.employee_id, {})[ma.date] = ma
-    for a in all_attendance:
-        att_map_by_emp.setdefault(a.employee_id, {})[a.date] = a
+    for emp_id, dt, st, ci, co in all_manual_attendance:
+        att_map_by_emp.setdefault(emp_id, {})[dt] = (st, ci, co)
+    for emp_id, dt, st, ci, co in all_attendance:
+        att_map_by_emp.setdefault(emp_id, {})[dt] = (st, ci, co)
 
-    payroll_by_emp: Dict[int, List[Payroll]] = {}
-    for p in all_payroll:
-        payroll_by_emp.setdefault(p.employee_id, []).append(p)
+    payroll_by_emp: Dict[int, List[Any]] = {}
+    for emp_id, period_end, basic_salary, ot_hrs, lates, absences in all_payroll:
+        payroll_by_emp.setdefault(emp_id, []).append((period_end, basic_salary, ot_hrs, lates, absences))
 
-    leaves_by_emp: Dict[int, List[LeaveRequest]] = {}
-    for lv in all_leaves:
-        leaves_by_emp.setdefault(lv.employee_id, []).append(lv)
+    leaves_by_emp: Dict[int, List[Any]] = {}
+    for emp_id, start_dt in all_leaves:
+        leaves_by_emp.setdefault(emp_id, []).append(start_dt)
 
     records = []
     for emp in employees:
@@ -121,12 +121,12 @@ def extract_employee_features() -> pd.DataFrame:
 
         # Payroll & Overtime Metrics
         if emp_pay:
-            sorted_pay = sorted(emp_pay, key=lambda x: x.period_end or date.min, reverse=True)
+            sorted_pay = sorted(emp_pay, key=lambda x: x[0] or date.min, reverse=True)
             latest_pay = sorted_pay[0]
-            salary = float(latest_pay.basic_salary or 18000.0)
-            avg_ot = float(sum(float(p.overtime_hours or 0) for p in emp_pay) / len(emp_pay))
-            payroll_lates = sum(int(p.lates or 0) for p in emp_pay)
-            payroll_absences = sum(int(p.absences or 0) for p in emp_pay)
+            salary = float(latest_pay[1] or 18000.0)
+            avg_ot = float(sum(float(p[2] or 0) for p in emp_pay) / len(emp_pay))
+            payroll_lates = sum(int(p[3] or 0) for p in emp_pay)
+            payroll_absences = sum(int(p[4] or 0) for p in emp_pay)
         else:
             salary = 18500.0 if is_rider else 16500.0
             avg_ot = 0.0
@@ -142,8 +142,8 @@ def extract_employee_features() -> pd.DataFrame:
             attended_count = 0
             computed_ot_hours = 0.0
 
-            for rec in emp_att_records:
-                st = (rec.status or '').strip().lower()
+            for rec_status, rec_ci, rec_co in emp_att_records:
+                st = (rec_status or '').strip().lower()
                 if 'absent' in st:
                     absent_count += 1
                 else:
@@ -151,14 +151,14 @@ def extract_employee_features() -> pd.DataFrame:
                     if st == 'late':
                         late_count += 1
                         attended_count += 1
-                    elif st == 'present' or rec.clock_in_time is not None:
+                    elif st == 'present' or rec_ci is not None:
                         attended_count += 1
                     else:
                         absent_count += 1
 
                     # Estimate OT from clock_in/out if Payroll OT is unavailable
-                    if rec.clock_in_time and rec.clock_out_time:
-                        worked_hrs = (rec.clock_out_time - rec.clock_in_time).total_seconds() / 3600.0
+                    if rec_ci and rec_co:
+                        worked_hrs = (rec_co - rec_ci).total_seconds() / 3600.0
                         if worked_hrs > 8.0:
                             computed_ot_hours += min(6.0, worked_hrs - 8.0)
 
@@ -183,8 +183,8 @@ def extract_employee_features() -> pd.DataFrame:
         # Leave Metrics
         total_leaves = len(emp_lvs)
         recent_leaves = sum(
-            1 for lv in emp_lvs
-            if lv.start_date and lv.start_date >= sixty_days_ago
+            1 for start_dt in emp_lvs
+            if start_dt and start_dt >= sixty_days_ago
         )
 
         # Target Label: Resigned / AWOL / Blacklist = 1, Active = 0

@@ -18,6 +18,7 @@ import {
   Briefcase,
   CreditCard,
   Sparkles,
+  Compass,
   Plus,
   X,
 } from 'lucide-react';
@@ -119,6 +120,16 @@ export const BottomNavigation = ({
         gradient: 'from-amber-500 to-orange-600',
         colorClass: 'text-amber-500',
         bgGlow: 'bg-amber-500/10',
+      },
+      {
+        label: 'Decision Support',
+        desc: 'Workforce Actions',
+        icon: Compass,
+        path: `${basePath}/decision-support`,
+        badge: 'DSS',
+        gradient: 'from-red-600 to-rose-700',
+        colorClass: 'text-red-500',
+        bgGlow: 'bg-red-500/10',
       },
       {
         label: 'Attendance',

@@ -1,60 +1,40 @@
-import React, { useState, useEffect } from 'react';
-import { employeeAPI } from '@/api/apiService';
+import React, { useState, useEffect, useMemo } from 'react';
+import { useGetOnlineEmployees } from '@/hooks/useQueries';
 import { Card } from './common';
 
 const OnlinePresence: React.FC = () => {
-  const [online, setOnline] = useState<any[]>([]);
+  const { data: res } = useGetOnlineEmployees();
+  const online = useMemo(() => {
+    const list = res?.employees || [];
+    return Array.isArray(list) ? list : [];
+  }, [res]);
   const [pulseIds, setPulseIds] = useState<Set<number>>(new Set());
-  const intervalMs = 25000; // optimized 25s refresh (down from 5s to relieve server load)
   const prevIdsRef = React.useRef<Set<number>>(new Set());
 
-  const fetchOnline = async () => {
-    // Skip polling if offline or the browser tab is hidden/minimized
-    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-    if (typeof document !== 'undefined' && document.hidden) return;
-    try {
-      const res = await employeeAPI.getOnlineEmployees();
-      const list = res?.employees || [];
-      setOnline(Array.isArray(list) ? list : []);
+  useEffect(() => {
+    if (!online.length) return;
+    const newIds = new Set<number>(online.map((e: any) => e.id));
+    const prev = prevIdsRef.current;
+    const newlyOnline: number[] = [];
+    for (const id of newIds) if (!prev.has(id)) newlyOnline.push(id);
+    prevIdsRef.current = newIds;
 
-      const newIds = new Set<number>((list || []).map((e: any) => e.id));
-      const prev = prevIdsRef.current;
-      const newlyOnline: number[] = [];
-      for (const id of newIds) if (!prev.has(id)) newlyOnline.push(id);
-
-      if (newlyOnline.length) {
+    if (newlyOnline.length) {
+      setPulseIds((prevSet) => {
+        const next = new Set(prevSet);
+        newlyOnline.forEach((id) => next.add(id));
+        return next;
+      });
+      const timer = setTimeout(() => {
         setPulseIds((prevSet) => {
           const next = new Set(prevSet);
-          newlyOnline.forEach((id) => next.add(id));
+          newlyOnline.forEach((id) => next.delete(id));
           return next;
         });
-        setTimeout(() => {
-          setPulseIds((prevSet) => {
-            const next = new Set(prevSet);
-            newlyOnline.forEach((id) => next.delete(id));
-            return next;
-          });
-        }, 2500);
-      }
-
-      prevIdsRef.current = newIds;
-    } catch (err) {
-      // ignore
+      }, 2500);
+      return () => clearTimeout(timer);
     }
-  };
-
-  useEffect(() => {
-    fetchOnline();
-    const id = setInterval(fetchOnline, intervalMs);
-    const onVisibilityChange = () => {
-      if (!document.hidden) fetchOnline();
-    };
-    document.addEventListener('visibilitychange', onVisibilityChange);
-    return () => {
-      clearInterval(id);
-      document.removeEventListener('visibilitychange', onVisibilityChange);
-    };
-  }, [intervalMs]);
+  }, [online]);
 
   if (!online.length) return null;
 
@@ -68,7 +48,7 @@ const OnlinePresence: React.FC = () => {
         <Card className="p-3">
           <div className="flex items-center justify-between mb-2">
             <div className="text-sm font-semibold text-gray-700 dark:text-gray-200">Online Now</div>
-            <div className="text-xs text-gray-400">Auto-refresh: 5s</div>
+            <div className="text-xs text-gray-400">Auto-refresh: 30s</div>
           </div>
 
           <div className="w-full overflow-x-auto hide-scrollbar">

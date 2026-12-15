@@ -3,7 +3,14 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Toaster, toast } from 'react-hot-toast';
 import { useAuth } from '@/hooks/useAuth';
-import { authAPI, employeeAPI } from '@/api/apiService';
+import {
+  authAPI,
+  employeeAPI,
+  hubAPI,
+  dashboardAPI,
+  predictionsAPI,
+} from '@/api/apiService';
+import { QUERY_KEYS } from '@/constants/api';
 import { useAuthStore } from '@/context/authStore';
 import {
   restoreQueryClientSnapshot,
@@ -19,6 +26,7 @@ import { ThemeProvider } from '@/context/ThemeContext';
 import BottomNavigation from '@/components/BottomNavigation';
 import { LiveLocationTracker } from '@/components/LiveLocationTracker';
 import { OfflineBanner } from '@/components/OfflineBanner';
+import { SystemChatbot } from '@/components/SystemChatbot';
 
 // Styles
 import '@/styles/globals.css';
@@ -36,6 +44,7 @@ const AdminEmployeePayslipHistoryPage = React.lazy(() => import('@/pages/admin/A
 const ActivityLogsPage = React.lazy(() => import('@/pages/admin/ActivityLogsPage').then(m => ({ default: m.ActivityLogsPage })));
 const SecurityAlertsPage = React.lazy(() => import('@/pages/admin/SecurityAlertsPage').then(m => ({ default: m.SecurityAlertsPage })));
 const PredictionsPage = React.lazy(() => import('@/pages/admin/PredictionsPage').then(m => ({ default: m.PredictionsPage })));
+const DecisionSupportPage = React.lazy(() => import('@/pages/admin/DecisionSupportPage').then(m => ({ default: m.DecisionSupportPage })));
 const AdminPaymentAccountsPage = React.lazy(() => import('@/pages/admin/AdminPaymentAccountsPage').then(m => ({ default: m.AdminPaymentAccountsPage })));
 const ApplicationRequestsPanel = React.lazy(() => import('@/components/ApplicationRequestsPanel').then(m => ({ default: m.ApplicationRequestsPanel })));
 
@@ -112,6 +121,7 @@ const DashboardLayout = ({ children }: DashboardLayoutProps) => {
     <Layout>
       {children}
       {(userRole === 'Admin' || userRole === 'HR') && <BottomNavigation />}
+      <SystemChatbot />
     </Layout>
   );
 };
@@ -162,6 +172,7 @@ function AppRoutes() {
                 <Route path="activity-logs" element={<ActivityLogsPage />} />
                 <Route path="security-alerts" element={<SecurityAlertsPage />} />
                 <Route path="predictions" element={<PredictionsPage />} />
+                <Route path="decision-support" element={<DecisionSupportPage />} />
                 <Route path="payment-accounts" element={<AdminPaymentAccountsPage />} />
                 <Route path="application-requests" element={<ApplicationRequestsPanel />} />
               </Routes>
@@ -192,6 +203,7 @@ function AppRoutes() {
                 <Route path="security-alerts" element={<HrSecurityAlertsPage />} />
                 <Route path="edit-requests/:id" element={<HrEditRequestPage />} />
                 <Route path="predictions" element={<PredictionsPage />} />
+                <Route path="decision-support" element={<DecisionSupportPage />} />
                 <Route path="payment-accounts" element={<AdminPaymentAccountsPage />} />
                 <Route path="application-requests" element={<HrApplicationRequestPage />} />
               </Routes>
@@ -233,12 +245,16 @@ function AppRoutes() {
 // Heartbeat pinger & session permission sync: mark authenticated users active and refresh permissions
 function Heartbeat() {
   const { isAuthenticated } = useAuth();
+  const lastPermSyncRef = React.useRef<number>(0);
 
   useEffect(() => {
     if (!isAuthenticated) return;
 
-    const syncUserPermissions = async () => {
+    const syncUserPermissions = async (force = false) => {
       if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      const now = Date.now();
+      if (!force && now - lastPermSyncRef.current < 30000) return;
+      lastPermSyncRef.current = now;
       try {
         const data = await authAPI.getCurrentUser();
         const store = useAuthStore.getState();
@@ -281,7 +297,7 @@ function Heartbeat() {
     }
 
     if (!justLoggedIn) {
-      syncUserPermissions();
+      void syncUserPermissions(true);
     }
     const initTimer = setTimeout(() => { void send(justLoggedIn); }, 2000);
     const id = setInterval(() => { void send(false); }, 45000);
@@ -289,7 +305,7 @@ function Heartbeat() {
       if (!document.hidden) void send(false);
     };
     const onFocus = () => {
-      syncUserPermissions();
+      void syncUserPermissions(false);
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
     window.addEventListener('focus', onFocus);
@@ -304,12 +320,59 @@ function Heartbeat() {
   return null;
 }
 
+// Idle background warm-up so navigating across Admin/HR modules feels instant
+function DataWarmup() {
+  const { isAuthenticated, user, employee } = useAuth();
+  const role = (user?.role || employee?.role || '').toString().toLowerCase();
+  const isManager = role.includes('admin') || role.includes('hr');
+
+  useEffect(() => {
+    if (!isAuthenticated || !isManager) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+
+    const cancelIdle = scheduleIdleTask(() => {
+      void queryClient.prefetchQuery({
+        queryKey: [QUERY_KEYS.HUBS, undefined],
+        queryFn: () => hubAPI.getHubs(),
+        staleTime: 10 * 60 * 1000,
+      });
+      void queryClient.prefetchQuery({
+        queryKey: ['employee_summary', undefined],
+        queryFn: () => employeeAPI.getEmployeeSummary(),
+        staleTime: 3 * 60 * 1000,
+      });
+      void queryClient.prefetchQuery({
+        queryKey: [QUERY_KEYS.DASHBOARD_ANALYTICS, undefined],
+        queryFn: () => dashboardAPI.getAnalytics(),
+        staleTime: 2 * 60 * 1000,
+      });
+      void queryClient.prefetchQuery({
+        queryKey: QUERY_KEYS.PREDICTIONS_OVERVIEW(14),
+        queryFn: () => predictionsAPI.getOverview(14),
+        staleTime: 10 * 60 * 1000,
+      });
+    }, 1500);
+
+    return () => {
+      cancelIdle();
+    };
+  }, [isAuthenticated, isManager]);
+
+  return null;
+}
+
 function OfflineCacheGate({ children }: { children: React.ReactNode }) {
   const { isAuthenticated, user } = useAuth();
-  const [hydrated, setHydrated] = useState(false);
+  const isOfflineOnBoot = typeof navigator !== 'undefined' && !navigator.onLine;
+  // When online or on the login screen, never block initial render waiting on IndexedDB decompression.
+  const [hydrated, setHydrated] = useState(!isOfflineOnBoot || !isAuthenticated);
 
-  // Hydrate persisted React Query cache from IndexedDB before initial route render
+  // Hydrate persisted React Query cache from IndexedDB (blocking briefly only when offline)
   useEffect(() => {
+    if (!isAuthenticated) {
+      setHydrated(true);
+      return;
+    }
     let active = true;
     restoreQueryClientSnapshot(queryClient)
       .catch(() => null)
@@ -406,10 +469,11 @@ function App() {
           <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
             <OfflineBanner />
             <Heartbeat />
+            <DataWarmup />
             <LiveLocationTracker />
             <AppRoutes />
             {/* Toast Notifications */}
-            <Toaster position="bottom-right" />
+            <Toaster position="top-right" />
           </BrowserRouter>
         </OfflineCacheGate>
       </ThemeProvider>

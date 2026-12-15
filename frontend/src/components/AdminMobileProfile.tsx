@@ -16,6 +16,7 @@ import {
   Lock,
   Briefcase,
   Sparkles,
+  Compass,
 } from 'lucide-react';
 
 import { useAuth } from '@/hooks/useAuth';
@@ -39,6 +40,8 @@ const iconMap: Record<string, any> = {
   '/hr/payment-accounts': CreditCard,
   '/admin/predictions': Sparkles,
   '/hr/predictions': Sparkles,
+  '/admin/decision-support': Compass,
+  '/hr/decision-support': Compass,
 };
 
 const titleMap: Record<string, string> = {
@@ -58,6 +61,8 @@ const titleMap: Record<string, string> = {
   '/hr/payment-accounts': 'Payment Accounts',
   '/admin/predictions': 'Predictions',
   '/hr/predictions': 'Predictions',
+  '/admin/decision-support': 'Decision Support',
+  '/hr/decision-support': 'Decision Support',
 };
 
 const subtitleMap: Record<string, string> = {
@@ -77,6 +82,8 @@ const subtitleMap: Record<string, string> = {
   '/hr/payment-accounts': 'Disbursement accounts & methods',
   '/admin/predictions': 'Workforce planning & predictive models',
   '/hr/predictions': 'Workforce planning & predictive models',
+  '/admin/decision-support': 'Reallocation, leave & retention actions',
+  '/hr/decision-support': 'Reallocation, leave & retention actions',
 };
 
 function AdminMobileProfile() {

@@ -15,8 +15,12 @@ import {
   ChevronDown,
   ChevronRight,
   Sparkles,
+  Compass,
   CreditCard,
 } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
+import { QUERY_KEYS } from '@/constants/api';
+import { predictionsAPI, hubAPI, leaveRequestAPI, employeeAPI } from '@/api/apiService';
 import LogoutButton from '@/components/LogoutButton';
 import logo from '@/images/3pl4.png';
 
@@ -29,6 +33,7 @@ interface SidebarProps {
 
 export const Sidebar = ({ open: _open, onToggle, hideThemeToggle = false }: SidebarProps) => {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { user, employee, logout } = useAuth();
   const { isDarkMode } = useTheme();
 
@@ -202,7 +207,46 @@ export const Sidebar = ({ open: _open, onToggle, hideThemeToggle = false }: Side
           : '/hr/predictions',
       roles: ['admin', 'hr'],
     },
+    {
+      label: 'Decision Support',
+      icon: Compass,
+      path:
+        normalizedRole === 'admin'
+          ? '/admin/decision-support'
+          : '/hr/decision-support',
+      roles: ['admin', 'hr'],
+    },
   ], [normalizedRole]);
+
+  const prefetchRouteData = (path: string) => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    if (path.endsWith('/predictions') || path.endsWith('/decision-support')) {
+      void queryClient.prefetchQuery({
+        queryKey: QUERY_KEYS.PREDICTIONS_OVERVIEW(14),
+        queryFn: () => predictionsAPI.getOverview(14),
+        staleTime: 10 * 60 * 1000,
+      });
+      if (path.endsWith('/decision-support')) {
+        void queryClient.prefetchQuery({
+          queryKey: [QUERY_KEYS.LEAVE_REQUESTS, { status: 'pending' }],
+          queryFn: () => leaveRequestAPI.getLeaveRequests({ status: 'pending' }),
+          staleTime: 60 * 1000,
+        });
+      }
+    } else if (path.endsWith('/hubs')) {
+      void queryClient.prefetchQuery({
+        queryKey: [QUERY_KEYS.HUBS, undefined],
+        queryFn: () => hubAPI.getHubs(),
+        staleTime: 10 * 60 * 1000,
+      });
+    } else if (path.endsWith('/employees')) {
+      void queryClient.prefetchQuery({
+        queryKey: ['employee_summary', undefined],
+        queryFn: () => employeeAPI.getEmployeeSummary(),
+        staleTime: 3 * 60 * 1000,
+      });
+    }
+  };
 
   const filteredNavItems = useMemo(() => 
     navItems.filter((item) => item.roles.includes(normalizedRole)),
@@ -289,6 +333,8 @@ onClick={() => {
               return (
                 <button
                   key={item.path}
+                  onMouseEnter={() => prefetchRouteData(item.path)}
+                  onFocus={() => prefetchRouteData(item.path)}
                   onClick={() => {
                     navigate(item.path);
                     onToggle();

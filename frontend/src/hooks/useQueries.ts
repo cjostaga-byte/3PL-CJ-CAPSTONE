@@ -44,8 +44,9 @@ export const useGetEmployeeSummary = (params?: Record<string, any>) => {
   return useQuery({
     queryKey: ['employee_summary', params],
     queryFn: () => employeeAPI.getEmployeeSummary(params),
-    staleTime: 2 * 60 * 1000,
+    staleTime: 3 * 60 * 1000,
     retry: 1,
+    placeholderData: (previousData: any) => previousData,
   });
 };
 
@@ -96,7 +97,8 @@ export const useGetHubs = (params?: Record<string, any>) => {
   return useQuery({
     queryKey: [QUERY_KEYS.HUBS, params],
     queryFn: () => hubAPI.getHubs(params),
-    staleTime: 5 * 60 * 1000,
+    staleTime: 10 * 60 * 1000,
+    placeholderData: (previousData: any) => previousData,
   });
 };
 
@@ -140,13 +142,14 @@ export const useUpdateHub = () => {
 };
 
 // Attendance hooks
-export const useGetAttendance = (params?: Record<string, any>) => {
-  const isEnabled = !params || !('employee_id' in params) || (
+export const useGetAttendance = (params?: Record<string, any>, options?: { enabled?: boolean }) => {
+  const isParamValid = !params || !('employee_id' in params) || (
     params.employee_id !== undefined && 
     params.employee_id !== 'undefined' && 
     params.employee_id !== null && 
     !Number.isNaN(Number(params.employee_id))
   );
+  const isEnabled = (options?.enabled !== undefined ? options.enabled : true) && isParamValid;
   return useQuery({
     queryKey: [QUERY_KEYS.ATTENDANCE, params],
     queryFn: () => attendanceAPI.getAttendance(params),
@@ -156,13 +159,14 @@ export const useGetAttendance = (params?: Record<string, any>) => {
   });
 };
 
-export const useGetManualAttendance = (params?: Record<string, any>) => {
-  const isEnabled = !params || !('employee_id' in params) || (
+export const useGetManualAttendance = (params?: Record<string, any>, options?: { enabled?: boolean }) => {
+  const isParamValid = !params || !('employee_id' in params) || (
     params.employee_id !== undefined && 
     params.employee_id !== 'undefined' && 
     params.employee_id !== null && 
     !Number.isNaN(Number(params.employee_id))
   );
+  const isEnabled = (options?.enabled !== undefined ? options.enabled : true) && isParamValid;
   return useQuery({
     queryKey: ['manual-attendance', params],
     queryFn: () => manualAttendanceAPI.getManualAttendance(params),
@@ -244,6 +248,7 @@ export const useGetLeaveRequests = (params?: Record<string, any>) => {
     queryKey: [QUERY_KEYS.LEAVE_REQUESTS, params],
     queryFn: () => leaveRequestAPI.getLeaveRequests(params),
     staleTime: 1 * 60 * 1000,
+    placeholderData: (previousData: any) => previousData,
   });
 };
 
@@ -285,6 +290,7 @@ export const useGetEditRequests = (params?: Record<string, any>) => {
     queryKey: [QUERY_KEYS.EDIT_REQUESTS, params],
     queryFn: () => editRequestAPI.getEditRequests(params),
     staleTime: 1 * 60 * 1000,
+    placeholderData: (previousData: any) => previousData,
   });
 };
 
@@ -418,9 +424,10 @@ export const useGetDashboardAnalytics = (params?: Record<string, any>) => {
   return useQuery({
     queryKey: [QUERY_KEYS.DASHBOARD_ANALYTICS, params],
     queryFn: () => dashboardAPI.getAnalytics(params),
-    staleTime: 60 * 1000,
-    refetchInterval: 60 * 1000,
+    staleTime: 2 * 60 * 1000,
+    refetchInterval: 2 * 60 * 1000,
     gcTime: 5 * 60 * 1000, // keep in memory for 5 mins after unmount
+    placeholderData: (previousData: any) => previousData,
   });
 };
 
@@ -531,8 +538,9 @@ export const useGetPredictionsOverview = (days: number = 14) => {
   return useQuery({
     queryKey: QUERY_KEYS.PREDICTIONS_OVERVIEW(days),
     queryFn: () => predictionsAPI.getOverview(days),
-    staleTime: 5 * 60 * 1000,
+    staleTime: 10 * 60 * 1000,
     retry: 1,
+    placeholderData: (previousData: any) => previousData,
   });
 };
 
@@ -540,8 +548,9 @@ export const useGetAttritionPrediction = () => {
   return useQuery({
     queryKey: QUERY_KEYS.PREDICTIONS_ATTRITION,
     queryFn: () => predictionsAPI.getAttrition(),
-    staleTime: 5 * 60 * 1000,
+    staleTime: 10 * 60 * 1000,
     retry: 1,
+    placeholderData: (previousData: any) => previousData,
   });
 };
 
@@ -549,8 +558,9 @@ export const useGetLeaveDemandPrediction = (days: number = 14) => {
   return useQuery({
     queryKey: QUERY_KEYS.PREDICTIONS_LEAVE_DEMAND(days),
     queryFn: () => predictionsAPI.getLeaveDemand(days),
-    staleTime: 5 * 60 * 1000,
+    staleTime: 10 * 60 * 1000,
     retry: 1,
+    placeholderData: (previousData: any) => previousData,
   });
 };
 
@@ -558,8 +568,9 @@ export const useGetWorkforceRiskPrediction = (days: number = 14) => {
   return useQuery({
     queryKey: QUERY_KEYS.PREDICTIONS_WORKFORCE_RISK(days),
     queryFn: () => predictionsAPI.getWorkforceRisk(days),
-    staleTime: 5 * 60 * 1000,
+    staleTime: 10 * 60 * 1000,
     retry: 1,
+    placeholderData: (previousData: any) => previousData,
   });
 };
 

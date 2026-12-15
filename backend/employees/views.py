@@ -4337,17 +4337,30 @@ class DashboardAnalyticsView(APIView):
                 'total_pay': float(pt['total_net_pay'] or 0),
             })
 
-        # ── 12. Highest Paid Employee per Hub (Lightweight Values Query) ──
+        # ── 12. Highest Paid Employee per Hub (SQL Max + Targeted Lookup) ──
+        from django.db.models import Max
         highest_paid_employees = []
         top_payrolls_by_hub = {}
-        for row in (
-            Payroll.objects.filter(employee__hub_id__in=hub_ids)
-            .order_by('employee__hub_id', '-net_pay')
-            .values('employee__hub_id', 'employee__firstname', 'employee__lastname', 'net_pay')
-        ):
-            hid = row['employee__hub_id']
-            if hid not in top_payrolls_by_hub:
-                top_payrolls_by_hub[hid] = row
+        if hub_ids:
+            max_pay_by_hub = dict(
+                Payroll.objects.filter(employee__hub_id__in=hub_ids)
+                .values('employee__hub_id')
+                .annotate(max_pay=Max('net_pay'))
+                .values_list('employee__hub_id', 'max_pay')
+            )
+            if max_pay_by_hub:
+                top_q = Q()
+                for hid, max_pay in max_pay_by_hub.items():
+                    if max_pay is not None:
+                        top_q |= Q(employee__hub_id=hid, net_pay=max_pay)
+                if top_q:
+                    for row in (
+                        Payroll.objects.filter(top_q)
+                        .values('employee__hub_id', 'employee__firstname', 'employee__lastname', 'net_pay')
+                    ):
+                        hid = row['employee__hub_id']
+                        if hid not in top_payrolls_by_hub:
+                            top_payrolls_by_hub[hid] = row
 
         for hub in hubs_list:
             top_row = top_payrolls_by_hub.get(hub.id)
@@ -4401,7 +4414,7 @@ class DashboardAnalyticsView(APIView):
             'hub_total_pay': hub_total_pay,
             'hub_employee_distribution': hub_employee_distribution,
         }
-        cache.set(cache_key, response_payload, timeout=60)
+        cache.set(cache_key, response_payload, timeout=180)
         return Response(response_payload)
 
 
@@ -4678,8 +4691,11 @@ class PredictionsOverviewView(APIView):
             'staffing_risk': risk,
             'generated_at': timezone.now().isoformat(),
         }
-        # Cache overview for 10 minutes (600s)
-        cache.set(cache_key, payload, timeout=600)
+        # Cache overview and sub-model caches for 15 minutes (900s)
+        cache.set(cache_key, payload, timeout=900)
+        cache.set('prediction_attrition_data_v2', attrition, timeout=900)
+        cache.set(f'prediction_leave_demand_v2_{days}', leave, timeout=900)
+        cache.set(f'prediction_workforce_risk_v2_{days}', risk, timeout=900)
 
         return Response(payload, status=status.HTTP_200_OK)
 

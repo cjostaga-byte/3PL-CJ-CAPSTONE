@@ -1,5 +1,5 @@
 import React from 'react';
-import { Home, Users, MapPin, Shield, Clock, FileText, Activity, AlertTriangle, Edit } from 'lucide-react';
+import { Home, Users, MapPin, Shield, Clock, FileText, Activity, AlertTriangle, Edit, Sparkles, Compass } from 'lucide-react';
 
 export type NavItem = {
   to: string;
@@ -43,6 +43,8 @@ export const hrNav: NavSection[] = [
       { to: '/hr/payslip', label: 'Payslip', icon: <FileText size={16} /> },
       { to: '/hr/activity-logs', label: 'Activity Logs', icon: <Activity size={16} /> },
       { to: '/hr/security-alerts', label: 'Security Alerts', icon: <AlertTriangle size={16} /> },
+      { to: '/hr/predictions', label: 'Predictions', icon: <Sparkles size={16} /> },
+      { to: '/hr/decision-support', label: 'Decision Support', icon: <Compass size={16} /> },
     ],
   },
 ];

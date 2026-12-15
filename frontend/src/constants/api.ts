@@ -1,5 +1,4 @@
-const devFallback = 'http://localhost:8000/api';
-
+const PRODUCTION_API_URL = 'https://threepl-cj-capstone.onrender.com/api';
 
 /** If VITE_API_URL is only scheme+host (e.g. Render root), normalize to `/api`. */
 function normalizeEnvApiBase(raw: string): string {
@@ -18,8 +17,8 @@ function normalizeEnvApiBase(raw: string): string {
 }
 
 /**
- * Production: calls Render backend directly (CORS allows *.vercel.app). 
- * Frontend on Vercel connects directly to Render backend.
+ * Always resolves to VITE_API_URL (when set) or the Render backend directly.
+ * Frontend connects directly to the hosted Render backend in all environments.
  */
 function resolveApiBaseUrl(): string {
   const raw = import.meta.env.VITE_API_URL?.trim();
@@ -27,13 +26,7 @@ function resolveApiBaseUrl(): string {
     return normalizeEnvApiBase(raw);
   }
 
-  const prod = !!import.meta.env.PROD;
-  if (prod) {
-    // Default fallback in production if VITE_API_URL is not configured
-    return 'https://threepl-cj-capstone.onrender.com/api';
-  }
-
-  return devFallback;
+  return PRODUCTION_API_URL;
 }
 
 export const API_BASE_URL = resolveApiBaseUrl();

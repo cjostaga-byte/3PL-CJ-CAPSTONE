@@ -91,9 +91,15 @@ export const AttendancePage = () => {
 
 
 
-  // Fetch automatic attendance and manual attendance separately to keep records isolated
-  const { data: autoAttendanceData, isLoading: autoAttendanceLoading, isError: autoAttendanceError } = useGetAttendance({ date: dateFilter });
-  const { data: manualAttendanceData, isLoading: manualAttendanceLoading, isError: manualAttendanceError } = useGetManualAttendance({ date: dateFilter });
+  // Fetch automatic or manual attendance only for the active mode to halve initial load requests
+  const { data: autoAttendanceData, isLoading: autoAttendanceLoading, isError: autoAttendanceError } = useGetAttendance(
+    { date: dateFilter },
+    { enabled: modeFilter === 'Automatic' }
+  );
+  const { data: manualAttendanceData, isLoading: manualAttendanceLoading, isError: manualAttendanceError } = useGetManualAttendance(
+    { date: dateFilter },
+    { enabled: modeFilter === 'Manual' }
+  );
   const { data: hubsData, isLoading: hubsLoading } = useGetHubs();
   const { data: employeesData, isLoading: employeesLoading, isError: employeesError } = useGetEmployees({ tab: 'current', lite: 'true' });
 
