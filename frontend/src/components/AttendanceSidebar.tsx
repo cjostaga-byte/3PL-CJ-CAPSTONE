@@ -4,6 +4,7 @@ import toast from 'react-hot-toast';
 import { useGetAttendance, useClockIn, useClockOut, useGetHubs, useUpdateLiveLocation } from '@/hooks/useQueries';
 import { useAuth } from '@/hooks/useAuth';
 import { normalizeApiResponse } from '@/utils/apiResponseHandler';
+import { compressImageFile } from '@/utils/imageCompression';
 
 interface AttendanceSidebarProps {
   employeeId: number;
@@ -141,10 +142,11 @@ export const AttendanceSidebar = ({ employeeId, onViewHistory, hideHeader }: Att
       return;
     }
 
+    const compressedFile = await compressImageFile(file);
     const formData = new FormData();
     formData.append('employee', employeeId.toString());
     formData.append('date', today);
-    formData.append('clock_in_image', file);
+    formData.append('clock_in_image', compressedFile);
     formData.append('clock_in_latitude', userLat.toString());
     formData.append('clock_in_longitude', userLng.toString());
     try {
@@ -187,10 +189,11 @@ export const AttendanceSidebar = ({ employeeId, onViewHistory, hideHeader }: Att
       return;
     }
 
+    const compressedFile = await compressImageFile(file);
     const formData = new FormData();
     formData.append('employee', employeeId.toString());
     formData.append('date', today);
-    formData.append('clock_out_image', file);
+    formData.append('clock_out_image', compressedFile);
     formData.append('clock_out_latitude', userLat.toString());
     formData.append('clock_out_longitude', userLng.toString());
     try {

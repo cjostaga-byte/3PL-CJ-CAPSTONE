@@ -4,6 +4,7 @@ import toast from 'react-hot-toast';
 import { Employee, FieldDefinition } from '@/types';
 import { useCreateEditRequest, useUpdateEmployee, useGetHubs } from '@/hooks/useQueries';
 import { normalizeApiResponse } from '@/utils/apiResponseHandler';
+import { compressImageFile } from '@/utils/imageCompression';
 import { Modal } from './Modal';
 import { getPhilippineZipCode } from '@/utils/philippineZipCodes';
 import * as phil from 'phil-reg-prov-mun-brgy';
@@ -203,7 +204,8 @@ export const EmployeeEditModal = ({ isOpen, onClose, employee, onSuccess }: Empl
         payload.append('employee', String(employee.id));
         payload.append('requested_data', JSON.stringify(changedFields));
         if (profileFile) {
-          payload.append('uploaded_files', profileFile, profileFile.name);
+          const compressedProfile = await compressImageFile(profileFile);
+          payload.append('uploaded_files', compressedProfile, compressedProfile.name);
         }
 
         console.log('Submitting Critical Edit Request...');
@@ -215,7 +217,8 @@ export const EmployeeEditModal = ({ isOpen, onClose, employee, onSuccess }: Empl
           payload.append(k, String(v));
         });
         if (profileFile) {
-          payload.append('profile_image', profileFile, profileFile.name);
+          const compressedProfile = await compressImageFile(profileFile);
+          payload.append('profile_image', compressedProfile, compressedProfile.name);
         }
 
         console.log('Submitting direct PATCH update...', Array.from((payload as any).entries()));

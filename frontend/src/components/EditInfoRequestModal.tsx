@@ -4,6 +4,7 @@ import { Modal } from '@/components/Modal';
 import { useToast } from '@/hooks/useToast';
 import { Send } from 'lucide-react';
 import { apiUrl } from '@/constants/api';
+import { compressImageFile } from '@/utils/imageCompression';
 
 interface EditInfoRequestModalProps {
   employeeId: number;
@@ -59,7 +60,8 @@ export const EditInfoRequestModal = ({ employeeId, isOpen, onClose, onSuccess }:
       formData.append('requested_data', JSON.stringify(requestedData));
 
       if (attachedFile) {
-        formData.append('uploaded_files', attachedFile);
+        const compressedAttachment = await compressImageFile(attachedFile);
+        formData.append('uploaded_files', compressedAttachment);
       }
 
       const response = await fetch(apiUrl('edit-requests/'), {

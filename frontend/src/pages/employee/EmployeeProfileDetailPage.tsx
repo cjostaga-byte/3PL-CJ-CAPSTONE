@@ -8,6 +8,7 @@ import { Upload, Edit2, Save, X, Clock, Send, Key, ScanLine, CreditCard, User } 
 import { EditInfoRequestModal } from '@/components/EditInfoRequestModal';
 import { ChangePasswordModal } from '../../components/ChangePasswordModal';
 import apiClient, { documentAPI } from '@/api/apiService';
+import { compressImageFile } from '@/utils/imageCompression';
 import Sidebar from '@/components/Sidebar';
 import { useGetHubs } from '@/hooks/useQueries';
 import { EmployeeDocumentsCard } from '@/components/EmployeeDocumentsCard';
@@ -241,7 +242,8 @@ export const EmployeeProfileDetailPage = () => {
             formDataObj.append(key, String(value));
           }
         });
-        formDataObj.append('profile_image', profileImage);
+        const compressedProfile = await compressImageFile(profileImage);
+        formDataObj.append('profile_image', compressedProfile);
         await apiClient.patch(`/employees/${id}/`, formDataObj);
       } else {
         await apiClient.patch(`/employees/${id}/`, updateData);

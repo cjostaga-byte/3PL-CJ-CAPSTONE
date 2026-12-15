@@ -351,3 +351,70 @@ class PredictiveModelsTests(TestCase):
         payload = json.loads(gzip.decompress(resp.content).decode('utf-8'))
         self.assertIsInstance(payload, list)
         self.assertGreater(len(payload), 0)
+
+    def test_saved_image_compression_gzip_and_etag(self):
+        import io
+        from PIL import Image
+        from employees.models import SavedImage
+        from employees.image_utils import is_gzipped
+
+        # Create a large photo-like noisy PNG image in memory (1800x1200)
+        buf = io.BytesIO()
+        img = Image.effect_noise((1800, 1200), 50).convert('RGB')
+        img.save(buf, format='PNG')
+        raw_png = buf.getvalue()
+
+        saved_img = SavedImage(
+            employee=self.active_employees[0],
+            image_type='profile',
+            original_filename='big_photo.png',
+            content_type='image/png',
+            image_data=raw_png,
+        )
+        saved_img.save()
+
+        # Pillow should shrink it substantially and convert to JPEG
+        self.assertLess(len(saved_img.image_data), len(raw_png))
+        self.assertEqual(saved_img.content_type, 'image/jpeg')
+
+        # Highly compressible SVG should be stored gzipped and served with Content-Encoding: gzip
+        svg_bytes = (b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">' + (b'<!-- padding -->' * 40) + b'</svg>')
+        saved_svg = SavedImage(
+            employee=self.active_employees[0],
+            image_type='profile',
+            original_filename='badge.svg',
+            content_type='image/svg+xml',
+            image_data=svg_bytes,
+        )
+        saved_svg.save()
+        self.assertTrue(is_gzipped(saved_svg.image_data))
+        self.assertLess(len(saved_svg.image_data), len(svg_bytes))
+
+        client = APIClient()
+        resp_gz = client.get(f'/api/saved-images/{saved_svg.id}/', HTTP_ACCEPT_ENCODING='gzip')
+        self.assertEqual(resp_gz.status_code, 200)
+        self.assertEqual(resp_gz.headers.get('Content-Encoding'), 'gzip')
+        self.assertEqual(gzip.decompress(resp_gz.content), svg_bytes)
+
+        # Conditional ETag -> 304 Not Modified
+        etag = resp_gz.headers.get('ETag')
+        self.assertTrue(etag)
+        resp_304 = client.get(f'/api/saved-images/{saved_svg.id}/', HTTP_IF_NONE_MATCH=etag)
+        self.assertEqual(resp_304.status_code, 304)
+
+    def test_attendance_aggregate_and_online_employees_optimized(self):
+        admin_user = User.objects.create_superuser('aggadmin', 'agg@example.com', 'pass12345')
+        client = APIClient()
+        client.force_authenticate(user=admin_user)
+
+        resp = client.get(f'/api/attendance/aggregate/?employee_id={self.active_employees[0].id}')
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        for key in ('overall', 'weekly', 'fortnight', 'monthly'):
+            self.assertIn(key, body)
+            self.assertIn('present', body[key])
+
+        online_resp = client.get('/api/employees/online/')
+        self.assertEqual(online_resp.status_code, 200)
+        self.assertIn('count', online_resp.json())
+        self.assertIn('employees', online_resp.json())

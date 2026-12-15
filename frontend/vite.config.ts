@@ -4,7 +4,23 @@ import fs from 'fs'
 import path from 'path'
 import zlib from 'zlib'
 
-const GZIP_EXTS = new Set(['.js', '.css', '.html', '.json', '.svg'])
+const GZIP_EXTS = new Set([
+  '.js',
+  '.css',
+  '.html',
+  '.json',
+  '.svg',
+  '.txt',
+  '.xml',
+  '.webmanifest',
+  '.csv',
+  '.ico',
+  '.bmp',
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.webp',
+]);
 
 function collectDistFiles(dir: string, rootDir: string, acc: string[] = []): string[] {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {

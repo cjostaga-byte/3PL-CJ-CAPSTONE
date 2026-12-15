@@ -288,6 +288,20 @@ class EmployeeViewSet(viewsets.ModelViewSet):
             _require_hr_permission(request, 'can_view_employees', 'You do not have permission to view employee records.')
         return super().retrieve(request, *args, **kwargs)
     
+    @staticmethod
+    def _snapshot_important_fields(emp: Employee) -> dict:
+        return {
+            'status': emp.status,
+            'role': emp.role,
+            'can_login': emp.can_login,
+            'can_edit_info': emp.can_edit_info,
+            'is_active': emp.is_active,
+            'position': emp.position,
+            'employment_type': emp.employment_type,
+            'email_address': emp.email_address,
+            'hub': emp.hub_id,
+        }
+
     def update(self, request, *args, **kwargs):
         """Handle full update with activity logging.
 
@@ -297,7 +311,7 @@ class EmployeeViewSet(viewsets.ModelViewSet):
         """
         _require_hr_permission(request, 'can_edit_employee_info', 'You do not have permission to modify employee info.')
         employee = self.get_object()
-        old_data = EmployeeSerializer(employee, context={'request': request}).data
+        old_data = self._snapshot_important_fields(employee)
 
         # Use create serializer for input normalization (to_internal_value)
         input_serializer = EmployeeCreateSerializer(instance=employee, data=request.data, partial=False, context={'request': request})
@@ -331,7 +345,7 @@ class EmployeeViewSet(viewsets.ModelViewSet):
         """
         _require_hr_permission(request, 'can_edit_employee_info', 'You do not have permission to modify employee info.')
         employee = self.get_object()
-        old_data = EmployeeSerializer(employee, context={'request': request}).data
+        old_data = self._snapshot_important_fields(employee)
 
         input_serializer = EmployeeCreateSerializer(instance=employee, data=request.data, partial=True, context={'request': request})
         input_serializer.is_valid(raise_exception=True)
@@ -724,8 +738,9 @@ def online_employees(request):
         hub_field='hub',
     )
     serializer = EmployeeListSerializer(employees, many=True, context={'request': request})
+    data = serializer.data
 
-    return Response({'count': employees.count(), 'employees': serializer.data, 'ids': list(online_ids)})
+    return Response({'count': len(data), 'employees': data, 'ids': list(online_ids)})
 
 
 @api_view(['POST'])
@@ -842,8 +857,10 @@ def compute_payroll_summary(employee: Employee, start_date, end_date,
     from datetime import date
     cumulative_start = date(end_date.year, end_date.month, 1)
     
-    # attendance aggregation (cumulative from start of month)
-    qs = Attendance.objects.filter(employee=employee, date__gte=cumulative_start, date__lte=end_date)
+    # attendance aggregation (cumulative from start of month) via lightweight values_list
+    qs = Attendance.objects.filter(
+        employee=employee, date__gte=cumulative_start, date__lte=end_date
+    ).values_list('date', 'clock_in_time', 'clock_out_time')
     total_seconds = 0.0
     overtime_seconds = 0.0
     late_count = 0
@@ -851,33 +868,30 @@ def compute_payroll_summary(employee: Employee, start_date, end_date,
     STANDARD_DAY_HOURS = 8
     LATE_HOUR = 10
 
-    for a in qs:
-        if a.clock_in_time and a.clock_out_time:
-            diff = (a.clock_out_time - a.clock_in_time).total_seconds()
+    today_dt = timezone.now()
+    today_date = today_dt.date()
+    for a_date, ci, co in qs:
+        if ci and co:
+            diff = (co - ci).total_seconds()
             if diff > 0:
                 total_seconds += diff
                 hours = diff / 3600.0
                 if hours > STANDARD_DAY_HOURS:
                     overtime_seconds += (hours - STANDARD_DAY_HOURS) * 3600.0
-        elif a.clock_in_time and not a.clock_out_time:
+        elif ci and not co:
             # If employee clocked in but didn't clock out and the date is today, approximate until now
-            try:
-                from django.utils import timezone as djtz
-                today = djtz.now().date()
-                if a.date == today:
-                    diff = (djtz.now() - a.clock_in_time).total_seconds()
-                    if diff > 0:
-                        total_seconds += diff
-                        hours = diff / 3600.0
-                        if hours > STANDARD_DAY_HOURS:
-                            overtime_seconds += (hours - STANDARD_DAY_HOURS) * 3600.0
-            except Exception:
-                pass
-        if a.clock_in_time and getattr(a.clock_in_time, 'hour', None) is not None:
-            if a.clock_in_time.hour >= LATE_HOUR:
+            if a_date == today_date:
+                diff = (today_dt - ci).total_seconds()
+                if diff > 0:
+                    total_seconds += diff
+                    hours = diff / 3600.0
+                    if hours > STANDARD_DAY_HOURS:
+                        overtime_seconds += (hours - STANDARD_DAY_HOURS) * 3600.0
+        if ci and getattr(ci, 'hour', None) is not None:
+            if ci.hour >= LATE_HOUR:
                 late_count += 1
-        if a.clock_in_time:
-            present_days.add(a.date)
+        if ci:
+            present_days.add(a_date)
 
     total_hours = round(total_seconds / 3600.0, 2)
     overtime_hours = round(overtime_seconds / 3600.0, 2)
@@ -893,12 +907,15 @@ def compute_payroll_summary(employee: Employee, start_date, end_date,
         return days
     working_days = count_weekdays(cumulative_start, end_date)
 
-    # approved leave days overlapping
+    # approved leave days overlapping (filtered to period)
     leave_days = 0
-    approved_leaves = LeaveRequest.objects.filter(employee=employee, status='approved')
-    for lr in approved_leaves:
-        ls = lr.start_date
-        le = lr.end_date
+    approved_leaves = LeaveRequest.objects.filter(
+        employee=employee,
+        status='approved',
+        start_date__lte=end_date,
+        end_date__gte=cumulative_start,
+    ).values_list('start_date', 'end_date')
+    for ls, le in approved_leaves:
         overlap_start = max(ls, cumulative_start)
         overlap_end = min(le, end_date)
         if overlap_start <= overlap_end:
@@ -1409,14 +1426,41 @@ class AttendanceViewSet(viewsets.ModelViewSet):
         except Exception:
             start_date = date_cls(end_date.year, end_date.month, 1)
 
-        def compute_range(s: date_cls, e: date_cls):
-            qs = Attendance.objects.filter(date__gte=s, date__lte=e)
-            if employee_id:
-                try:
-                    qs = qs.filter(employee_id=int(employee_id))
-                except Exception:
-                    pass
+        weekly_start = end_date - timedelta(days=6)
+        fortnight_start = end_date - timedelta(days=14)
+        monthly_start = end_date - timedelta(days=29)
+        min_start = min(start_date, weekly_start, fortnight_start, monthly_start)
 
+        att_qs = Attendance.objects.filter(date__gte=min_start, date__lte=end_date)
+        leave_qs = LeaveRequest.objects.filter(
+            status='approved',
+            start_date__lte=end_date,
+            end_date__gte=min_start,
+        )
+        if employee_id:
+            try:
+                emp_id_int = int(employee_id)
+                att_qs = att_qs.filter(employee_id=emp_id_int)
+                leave_qs = leave_qs.filter(employee_id=emp_id_int)
+            except Exception:
+                pass
+
+        att_rows = list(att_qs.values_list('date', 'clock_in_time', 'clock_out_time'))
+        leave_rows = list(leave_qs.values_list('start_date', 'end_date'))
+
+        def count_weekdays(s_date, e_date):
+            days = 0
+            cur = s_date
+            while cur <= e_date:
+                if cur.weekday() < 5:
+                    days += 1
+                cur = cur + timedelta(days=1)
+            return days
+
+        now_dt = timezone.now()
+        today_dt = now_dt.date()
+
+        def compute_range(s: date_cls, e: date_cls):
             total_seconds = 0.0
             overtime_seconds = 0.0
             present_days = set()
@@ -1425,58 +1469,38 @@ class AttendanceViewSet(viewsets.ModelViewSet):
             STANDARD_DAY_HOURS = 8
             LATE_HOUR = 10
 
-            for a in qs:
-                if a.clock_in_time:
-                    present_days.add(a.date)
-                    if getattr(a.clock_in_time, 'hour', None) is not None and a.clock_in_time.hour >= LATE_HOUR:
-                        late_days.add(a.date)
+            for a_date, ci, co in att_rows:
+                if not (s <= a_date <= e):
+                    continue
+                if ci:
+                    present_days.add(a_date)
+                    if getattr(ci, 'hour', None) is not None and ci.hour >= LATE_HOUR:
+                        late_days.add(a_date)
 
-                if a.clock_in_time and a.clock_out_time:
-                    diff = (a.clock_out_time - a.clock_in_time).total_seconds()
+                if ci and co:
+                    diff = (co - ci).total_seconds()
                     if diff > 0:
                         total_seconds += diff
                         hours = diff / 3600.0
                         if hours > STANDARD_DAY_HOURS:
                             overtime_seconds += (hours - STANDARD_DAY_HOURS) * 3600.0
-                elif a.clock_in_time and not a.clock_out_time:
-                    # approximate until end of day
-                    try:
-                        from django.utils import timezone as djtz
-                        if a.date == djtz.now().date():
-                            diff = (djtz.now() - a.clock_in_time).total_seconds()
-                            if diff > 0:
-                                total_seconds += diff
-                                hours = diff / 3600.0
-                                if hours > STANDARD_DAY_HOURS:
-                                    overtime_seconds += (hours - STANDARD_DAY_HOURS) * 3600.0
-                    except Exception:
-                        pass
+                elif ci and not co and a_date == today_dt:
+                    diff = (now_dt - ci).total_seconds()
+                    if diff > 0:
+                        total_seconds += diff
+                        hours = diff / 3600.0
+                        if hours > STANDARD_DAY_HOURS:
+                            overtime_seconds += (hours - STANDARD_DAY_HOURS) * 3600.0
 
             total_hours = round(total_seconds / 3600.0, 2)
             overtime_hours = round(overtime_seconds / 3600.0, 2)
-
-            # working weekdays count
-            def count_weekdays(s_date, e_date):
-                days = 0
-                cur = s_date
-                while cur <= e_date:
-                    if cur.weekday() < 5:
-                        days += 1
-                    cur = cur + timedelta(days=1)
-                return days
-
             working_days = count_weekdays(s, e)
 
-            # approved leave days overlapping
             leave_days = 0
-            approved_leaves = LeaveRequest.objects.filter(status='approved')
-            for lr in approved_leaves:
-                ls = lr.start_date
-                le = lr.end_date
+            for ls, le in leave_rows:
                 overlap_start = max(ls, s)
                 overlap_end = min(le, e)
                 if overlap_start <= overlap_end:
-                    # count weekdays in overlap
                     leave_days += count_weekdays(overlap_start, overlap_end)
 
             present = len(present_days)
@@ -1492,19 +1516,9 @@ class AttendanceViewSet(viewsets.ModelViewSet):
                 'working_days': working_days,
             }
 
-        # Overall for requested range
         overall = compute_range(start_date, end_date)
-
-        # weekly (last 7 days ending end_date)
-        weekly_start = end_date - timedelta(days=6)
         weekly = compute_range(weekly_start, end_date)
-
-        # last 15 days
-        fortnight_start = end_date - timedelta(days=14)
         fortnight = compute_range(fortnight_start, end_date)
-
-        # last 30 days
-        monthly_start = end_date - timedelta(days=29)
         monthly = compute_range(monthly_start, end_date)
 
         return Response({
@@ -1543,7 +1557,7 @@ class AttendanceViewSet(viewsets.ModelViewSet):
         except Exception:
             start_date = date_cls(end_date.year, end_date.month, 1)
 
-        qs = Attendance.objects.filter(date__gte=start_date, date__lte=end_date).select_related('employee').order_by('date')
+        qs = Attendance.objects.filter(date__gte=start_date, date__lte=end_date).select_related('employee', 'employee__hub').order_by('date')
         if employee_id:
             try:
                 qs = qs.filter(employee_id=int(employee_id))
@@ -1977,7 +1991,7 @@ class LeaveRequestViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         qs = (
             LeaveRequest.objects.all()
-            .select_related('employee', 'reviewed_by')
+            .select_related('employee', 'employee__hub', 'reviewed_by')
             .prefetch_related(
                 Prefetch(
                     'attachments__saved_images',
@@ -1996,10 +2010,9 @@ class LeaveRequestViewSet(viewsets.ModelViewSet):
         if status:
             qs = qs.filter(status=status)
 
-        try:
-            actor = Employee.objects.get(user=user)
-        except Employee.DoesNotExist:
-            actor = None
+        actor = getattr(user, 'employee', None)
+        if actor is None and user.is_authenticated:
+            actor = Employee.objects.filter(user=user).only('id', 'role', 'hub_id').first()
 
         is_plain_employee = actor and getattr(actor, 'role', '').lower() == 'employee'
 
@@ -2142,7 +2155,7 @@ class EditRequestViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         queryset = (
             EditRequest.objects.all()
-            .select_related('employee', 'reviewed_by')
+            .select_related('employee', 'employee__hub', 'reviewed_by')
             .prefetch_related(
                 Prefetch(
                     'saved_images',
@@ -2168,10 +2181,8 @@ class EditRequestViewSet(viewsets.ModelViewSet):
             return queryset
 
         # For regular employees/HR, filter based on their own profile
-        try:
-            actor = Employee.objects.get(user=user)
-        except Employee.DoesNotExist:
-            # If user is logged in but has no employee profile, and is not staff, show nothing
+        actor = getattr(user, 'employee', None)
+        if actor is None:
             return EditRequest.objects.none()
 
         is_hr = getattr(actor, 'role', '').lower() == 'hr'
@@ -2547,12 +2558,13 @@ class PayrollViewSet(viewsets.ModelViewSet):
         if employee_id:
             queryset = queryset.filter(employee_id=employee_id)
 
-        # Build list of employees for the hub (or all)
+        # Build list of employees for the hub (or HR-managed hubs)
         employees_qs = Employee.objects.exclude(
             role__in=['Admin', 'HR']
         ).select_related('hub').prefetch_related(
             Prefetch('saved_images', queryset=SavedImage.objects.only('id', 'image_type', 'employee_id', 'description'))
         )
+        employees_qs = apply_hr_hub_filter(employees_qs, self.request.user, hub_field='hub')
         if hub:
             employees_qs = employees_qs.filter(hub__name=hub)
 
@@ -3065,28 +3077,6 @@ class LiveLocationViewSet(viewsets.ModelViewSet):
             serializer.save(employee=emp_target)
         else:
             return
-
-class ServeSavedImageView(APIView):
-    """Serve images directly from the database (binary data)"""
-    permission_classes = [AllowAny] # Or IsAuthenticated if preferred
-
-    def get(self, request, pk, filename=None):
-        try:
-            saved_image = SavedImage.objects.get(pk=pk, is_active=True)
-            if not saved_image.image_data:
-                # Fallback to file if data is missing for some reason
-                if saved_image.image:
-                    return HttpResponse(saved_image.image.read(), content_type=saved_image.content_type or 'image/jpeg')
-                raise Http404("Image data not found")
-            
-            response = HttpResponse(saved_image.image_data, content_type=saved_image.content_type or 'image/jpeg')
-            # Optional: Add cache headers
-            response['Cache-Control'] = 'public, max-age=31536000'
-            return response
-        except SavedImage.DoesNotExist:
-            raise Http404("Image not found")
-        except Exception as e:
-            return Response({'error': str(e)}, status=500)
 
 class LoginView(APIView):
     permission_classes = [AllowAny]
@@ -3627,10 +3617,16 @@ class SecurityAlertViewSet(viewsets.ModelViewSet):
         try:
             user_employee = getattr(self.request.user, 'employee', None)
             if user_employee and getattr(user_employee, 'role', '').lower() == 'hr':
+                from django.core.cache import cache
                 queryset = queryset.exclude(employee__role__iexact='admin')
-                admin_usernames = User.objects.filter(
-                    models.Q(is_superuser=True) | models.Q(employee__role__iexact='Admin')
-                ).values_list('username', flat=True).distinct()
+                admin_usernames = cache.get('security_alert_admin_usernames')
+                if admin_usernames is None:
+                    admin_usernames = list(
+                        User.objects.filter(
+                            models.Q(is_superuser=True) | models.Q(employee__role__iexact='Admin')
+                        ).values_list('username', flat=True).distinct()
+                    )
+                    cache.set('security_alert_admin_usernames', admin_usernames, timeout=300)
                 username_q = None
                 for un in admin_usernames:
                     if not un:
@@ -3905,68 +3901,76 @@ def change_password(request):
 class ServeSavedImageView(APIView):
     """
     Serve a SavedImage record's binary content directly from PostgreSQL.
-    This bypasses the filesystem entirely, so images remain accessible even
-    after Render restarts or redeploys (ephemeral disk is wiped on every deploy).
+    Supports gzip-compressed stored bytes, ETag conditional requests (304),
+    and filesystem fallback.
     """
-    # NOTE: Changed to AllowAny because browsers do not send Authorization headers
-    # when loading images via <img> tags. Secure this in the future with signed URLs
-    # or UUIDs if necessary.
     permission_classes = [AllowAny]
+
+    def _build_image_response(self, request, pk, data: bytes, content_type: str, fname: str):
+        from .image_utils import gunzip_bytes, is_gzipped
+
+        etag = f'"{pk}-{len(data)}"'
+        if request.META.get('HTTP_IF_NONE_MATCH') == etag:
+            resp = HttpResponse(status=304)
+            resp['ETag'] = etag
+            resp['Cache-Control'] = 'public, max-age=86400'
+            return resp
+
+        accept_enc = request.META.get('HTTP_ACCEPT_ENCODING', '').lower()
+        gz_stored = is_gzipped(data)
+        if gz_stored and 'gzip' in accept_enc:
+            response = HttpResponse(data, content_type=content_type)
+            response['Content-Encoding'] = 'gzip'
+            response['Vary'] = 'Accept-Encoding'
+        else:
+            plain = gunzip_bytes(data) if gz_stored else data
+            response = HttpResponse(plain, content_type=content_type)
+
+        response['Content-Disposition'] = f'inline; filename="{fname}"'
+        response['Cache-Control'] = 'public, max-age=86400'
+        response['ETag'] = etag
+        return response
 
     def get(self, request, pk, filename=None):
         try:
-            # Try to get the record
-            saved = SavedImage.objects.filter(pk=pk).first()
+            saved = (
+                SavedImage.objects.only(
+                    'id', 'image_data', 'content_type', 'original_filename', 'image'
+                )
+                .filter(pk=pk)
+                .first()
+            )
             if not saved:
-                print(f"[ServeSavedImage] Image {pk} not found in database")
                 raise Http404("Image record not found")
-        except Exception as e:
-            if isinstance(e, Http404):
-                raise e
-            print(f"[ServeSavedImage] Error fetching image {pk}: {e}")
+        except Http404:
+            raise
+        except Exception:
             raise Http404("Invalid request")
 
-        # --- 1. Prefer binary data stored in PostgreSQL ---
+        content_type = saved.content_type or 'image/jpeg'
+        fname = saved.original_filename or f'image_{pk}.jpg'
+
         if saved.image_data:
-            try:
-                content_type = saved.content_type or 'image/jpeg'
-                # Handle memoryview or bytes
-                data = saved.image_data
-                if hasattr(data, 'tobytes'):
-                    data = data.tobytes()
-                elif not isinstance(data, (bytes, bytearray)):
-                    data = bytes(data)
-                
-                if not data:
-                    print(f"[ServeSavedImage] Image {pk} has empty image_data field")
-                    raise Http404("Image data is empty")
+            data = saved.image_data
+            if hasattr(data, 'tobytes'):
+                data = data.tobytes()
+            elif not isinstance(data, (bytes, bytearray)):
+                data = bytes(data)
 
-                response = HttpResponse(data, content_type=content_type)
-                fname = saved.original_filename or f'image_{pk}.jpg'
-                response['Content-Disposition'] = f'inline; filename="{fname}"'
-                response['Cache-Control'] = 'private, max-age=86400'
-                return response
-            except Exception as e:
-                print(f"[ServeSavedImage] Error serving binary data for {pk}: {e}")
+            if data:
+                return self._build_image_response(request, pk, bytes(data), content_type, fname)
 
-        # --- 2. Fallback: try to read from filesystem ---
         if saved.image:
             try:
-                # check if file exists on disk
                 if os.path.exists(saved.image.path):
                     saved.image.open('rb')
-                    data = saved.image.read()
+                    fs_data = saved.image.read()
                     saved.image.close()
-                    content_type = saved.content_type or 'image/jpeg'
-                    response = HttpResponse(data, content_type=content_type)
-                    fname = saved.original_filename or f'image_{pk}.jpg'
-                    response['Content-Disposition'] = f'inline; filename="{fname}"'
-                    response['Cache-Control'] = 'private, max-age=86400'
-                    return response
+                    if fs_data:
+                        return self._build_image_response(request, pk, fs_data, content_type, fname)
             except Exception as e:
                 print(f"[ServeSavedImage] FS Fallback failed for {pk}: {e}")
 
-        print(f"[ServeSavedImage] Image {pk} has no data in DB and no file on disk")
         raise Http404("Image data not available in DB or on disk")
 
 

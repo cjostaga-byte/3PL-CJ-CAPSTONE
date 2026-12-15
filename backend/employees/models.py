@@ -360,6 +360,12 @@ class LiveLocation(models.Model):
     longitude = models.FloatField()
     timestamp = models.DateTimeField(auto_now=True)
 
+    class Meta:
+        indexes = [
+            models.Index(fields=['timestamp'], name='liveloc_timestamp_idx'),
+            models.Index(fields=['employee', 'timestamp'], name='liveloc_emp_ts_idx'),
+        ]
+
     def __str__(self):
         return f"{self.employee.full_name}"
 
@@ -515,6 +521,14 @@ class Payroll(models.Model):
         self.net_pay = Decimal(total_earnings - total_deductions).quantize(Decimal('0.01'))
         super().save(*args, **kwargs)
 
+    class Meta:
+        indexes = [
+            models.Index(fields=['period_start', 'period_end'], name='payroll_period_idx'),
+            models.Index(fields=['period_end'], name='payroll_period_end_idx'),
+            models.Index(fields=['status'], name='payroll_status_idx'),
+            models.Index(fields=['employee', 'period_end'], name='payroll_emp_end_idx'),
+        ]
+
 
 # ===================== EDIT REQUEST =====================
 
@@ -537,6 +551,12 @@ class EditRequest(models.Model):
     reviewed_at = models.DateTimeField(null=True, blank=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=['status', 'created_at'], name='editreq_status_created_idx'),
+            models.Index(fields=['created_at'], name='editreq_created_idx'),
+        ]
 
     def __str__(self):
         return f"{self.employee.full_name} - {self.status}"
@@ -571,6 +591,11 @@ class LeaveRequest(models.Model):
 
     class Meta:
         ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['status', 'start_date', 'end_date'], name='leave_status_dates_idx'),
+            models.Index(fields=['employee', 'status'], name='leave_emp_status_idx'),
+            models.Index(fields=['created_at'], name='leave_created_idx'),
+        ]
 
     def __str__(self):
         return f"{self.employee.full_name} - {self.leave_type} - {self.status}"
@@ -621,6 +646,11 @@ class ActivityLog(models.Model):
 
     class Meta:
         ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['created_at'], name='actlog_created_idx'),
+            models.Index(fields=['role', 'created_at'], name='actlog_role_created_idx'),
+            models.Index(fields=['action'], name='actlog_action_idx'),
+        ]
 
     def __str__(self):
         return f"{self.role} - {self.action} - {self.created_at}"
@@ -663,6 +693,11 @@ class SecurityAlert(models.Model):
 
     class Meta:
         ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['is_resolved', 'created_at'], name='secalert_res_created_idx'),
+            models.Index(fields=['severity'], name='secalert_severity_idx'),
+            models.Index(fields=['created_at'], name='secalert_created_idx'),
+        ]
 
     def __str__(self):
         return f"{self.alert_type} - {self.severity} - {self.created_at}"
@@ -770,7 +805,7 @@ class SavedImage(models.Model):
                         else:
                             # Simple extension-based guess
                             ext = os.path.splitext(self.image.name)[1].lower()
-                            types = {'.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.gif': 'image/gif'}
+                            types = {'.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml'}
                             self.content_type = types.get(ext, 'image/jpeg')
 
                 if not self.original_filename:
@@ -778,6 +813,26 @@ class SavedImage(models.Model):
 
             except Exception as e:
                 print(f"[SavedImage] Error reading image bytes for DB storage: {e}")
+
+        # Always optimize & compress image/attachment bytes before persisting to DB
+        if self.image_data:
+            try:
+                from .image_utils import compress_for_storage, is_gzipped
+                raw_bytes = bytes(self.image_data)
+                if not is_gzipped(raw_bytes):
+                    if not self.content_type and self.original_filename:
+                        ext = os.path.splitext(self.original_filename)[1].lower()
+                        types = {'.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.pdf': 'application/pdf'}
+                        self.content_type = types.get(ext, 'image/jpeg')
+                    compressed_bytes, eff_ct = compress_for_storage(
+                        raw_bytes,
+                        content_type=self.content_type,
+                    )
+                    self.image_data = compressed_bytes
+                    if eff_ct:
+                        self.content_type = eff_ct
+            except Exception as e:
+                print(f"[SavedImage] Error compressing image bytes: {e}")
 
         super().save(*args, **kwargs)
 
