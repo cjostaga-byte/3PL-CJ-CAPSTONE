@@ -424,7 +424,7 @@ export const useGetDashboardAnalytics = (params?: Record<string, any>) => {
   return useQuery({
     queryKey: [QUERY_KEYS.DASHBOARD_ANALYTICS, params],
     queryFn: () => dashboardAPI.getAnalytics(params),
-    staleTime: 2 * 60 * 1000,
+    staleTime:  1000,
     refetchInterval: 2 * 60 * 1000,
     gcTime: 5 * 60 * 1000, // keep in memory for 5 mins after unmount
     placeholderData: (previousData: any) => previousData,

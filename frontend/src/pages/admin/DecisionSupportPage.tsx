@@ -128,6 +128,9 @@ export const DecisionSupportPage: React.FC = () => {
 
   const employeePredMap = useMemo(() => {
     const map = new Map<number, any>();
+    (attrition?.active_employees || []).forEach((e: any) => {
+      if (e.employee_id != null) map.set(Number(e.employee_id), e);
+    });
     (attrition?.employee_predictions || []).forEach((e: any) => {
       if (e.employee_id != null) map.set(Number(e.employee_id), e);
     });
@@ -837,7 +840,7 @@ export const DecisionSupportPage: React.FC = () => {
                         {retentionCandidates.length === 0 ? (
                           <tr>
                             <td colSpan={6} className="py-10 text-center text-sm text-slate-500">
-                              No High or Medium risk employees match the filter.
+                              No predicted High or Medium risk employees yet. Click Predict on employees in Workforce Predictions to evaluate retention risk.
                             </td>
                           </tr>
                         ) : (

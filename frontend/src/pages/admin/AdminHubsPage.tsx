@@ -65,6 +65,7 @@ import 'leaflet/dist/leaflet.css';
 import Sidebar from '@/components/Sidebar';
 import AdminMobileProfile from '@/components/AdminMobileProfile';
 import { fetchWeather } from '@/utils/weather';
+import { env } from '@/env';
 import { useAuth } from '@/hooks/useAuth';
 import { useTheme } from '@/context/ThemeContext';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -73,7 +74,7 @@ import toast from 'react-hot-toast';
 // CONSTANTS
 // ======================================
 
-const OSRM_BASE = 'https://router.project-osrm.org/route/v1';
+const OSRM_BASE = env.VITE_OSRM_BASE_URL;
 const WALKING_SPEED_KMH = 4.8;
 const CYCLING_SPEED_KMH = 15;
 const DRIVING_SPEED_KMH = 35;
@@ -1319,7 +1320,7 @@ export const AdminHubsPage = () => {
                 >
                  <TileLayer
                     attribution=""
-                    url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+                    url={env.VITE_OSM_TILE_URL}
                   />
 
                   {showSelfLocationMarker && userLocation && (

@@ -8,7 +8,10 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from employees.models import Hub, Employee, Attendance, ManualAttendance, Payroll, LeaveRequest, HRPermission
-from employees.ml.attrition_model import train_and_evaluate_attrition_models
+from employees.ml.attrition_model import (
+    train_and_evaluate_attrition_models,
+    predict_employee_attrition,
+)
 from employees.ml.leave_demand_model import forecast_future_leave_demand
 from employees.ml.workforce_risk_model import evaluate_workforce_staffing_risk
 
@@ -51,9 +54,9 @@ class PredictiveModelsTests(TestCase):
             )
             self.active_employees.append(emp)
 
-        # Historical resigned/AWOL employees (should train model, NOT appear in Active risk list)
+        # Historical resigned/AWOL employees (with realistic absence/OT history for ML training)
         for j in range(3):
-            Employee.objects.create(
+            former = Employee.objects.create(
                 firstname=f'Former{j}',
                 lastname='Staff',
                 employee_id=f'EMP-R{j:03d}',
@@ -63,6 +66,19 @@ class PredictiveModelsTests(TestCase):
                 hired_date=today - timedelta(days=200),
                 date_of_birth=date(1998, 3, 15),
                 employment_type='Full-time',
+            )
+            for d in range(1, 5):
+                Attendance.objects.create(
+                    employee=former,
+                    date=today - timedelta(days=d),
+                    status='Absent' if d <= 3 else 'Present',
+                )
+            Payroll.objects.create(
+                employee=former,
+                period_start=today - timedelta(days=15),
+                period_end=today - timedelta(days=1),
+                basic_salary=Decimal('16000.00'),
+                overtime_hours=Decimal('32.00'),
             )
 
         # Attendance + ManualAttendance (including 'Late' status)
@@ -112,31 +128,50 @@ class PredictiveModelsTests(TestCase):
         )
 
     def test_attrition_only_evaluates_active_and_handles_late_and_metrics(self):
-        res = train_and_evaluate_attrition_models()
+        # Default overview/roster must NOT predict employees until Predict is clicked
+        overview = train_and_evaluate_attrition_models()
+        self.assertEqual(overview['total_active_staff'], 10)
+        self.assertEqual(overview['total_analyzed'], 0)
+        self.assertEqual(overview['employee_predictions'], [])
+        self.assertEqual(len(overview['active_employees']), 10)
+        self.assertEqual(overview['models_used'], ['Linear Regression', 'Random Forest'])
+        self.assertTrue(len(overview['model_references']) >= 2)
 
-        # Only the 10 Active employees should be in employee_predictions
-        self.assertEqual(res['total_analyzed'], 10)
-        self.assertEqual(len(res['employee_predictions']), 10)
-        self.assertTrue(all(e['status'] == 'Active' for e in res['employee_predictions']))
-        self.assertEqual(
-            res['high_risk_count'] + res['medium_risk_count'] + res['low_risk_count'],
-            res['total_analyzed'],
-        )
-
-        # Verify metric percentages are bounded [0, 100]
-        for ev in res['model_evaluations']:
+        # Verify ONLY Linear Regression & Random Forest in model_evaluations and bounded [0, 100]
+        eval_names = [ev['model_name'] for ev in overview['model_evaluations']]
+        self.assertEqual(eval_names, ['Linear Regression', 'Random Forest'])
+        for ev in overview['model_evaluations']:
             for metric in ('accuracy', 'precision', 'recall', 'f1_score', 'roc_auc'):
                 self.assertGreaterEqual(ev[metric], 0.0)
                 self.assertLessEqual(ev[metric], 100.0)
 
-        # Verify Late + ManualAttendance counts as attended (100% across 5 days)
-        emp0_pred = next(e for e in res['employee_predictions'] if e['code'] == 'EMP-A000')
+        # Single-employee on-demand prediction (triggered when Predict button is clicked)
+        emp0_pred = predict_employee_attrition(self.active_employees[0].id)
+        self.assertEqual(emp0_pred['status'], 'Active')
         self.assertEqual(emp0_pred['attendance_rate'], 100.0)
+        self.assertIn('linear_regression_pct', emp0_pred)
+        self.assertIn('random_forest_pct', emp0_pred)
 
         # Verify emp1 with absences + heavy OT has higher risk than emp0
-        emp1_pred = next(e for e in res['employee_predictions'] if e['code'] == 'EMP-A001')
+        emp1_pred = predict_employee_attrition(self.active_employees[1].id)
         self.assertGreater(emp1_pred['resignation_probability_pct'], emp0_pred['resignation_probability_pct'])
-        self.assertTrue(len(res['insights']) >= 1)
+        self.assertTrue(len(overview['insights']) >= 1)
+
+        # Verify single-employee prediction API endpoint
+        admin_user = User.objects.create_superuser('predadmin', 'pred@example.com', 'pass12345')
+        client = APIClient()
+        client.force_authenticate(user=admin_user)
+        api_resp = client.post(
+            '/api/predictions/attrition/predict/',
+            {'employee_id': self.active_employees[0].id},
+            format='json',
+        )
+        self.assertEqual(api_resp.status_code, 200)
+        body = api_resp.json()
+        self.assertEqual(body['employee_id'], self.active_employees[0].id)
+        self.assertIn('linear_regression_pct', body)
+        self.assertIn('random_forest_pct', body)
+        self.assertIn('model_references', body)
 
     def test_leave_demand_exact_horizon_and_balanced_sums(self):
         for days in (7, 14, 30):

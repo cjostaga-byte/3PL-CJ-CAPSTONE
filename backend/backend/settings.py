@@ -165,6 +165,8 @@ CSRF_TRUSTED_ORIGINS = [
     "https://*.onrender.com",
     "https://capstone-cj-final.vercel.app",
     "https://threepl-cj-capstone.onrender.com",
+    "http://127.0.0.1:8000",
+    "http://localhost:8000",
     "https://cj-3pl-ostaga.vercel.app",
     "https://threepl-backend-wf79.onrender.com",
     "https://three-pl-company.onrender.com",

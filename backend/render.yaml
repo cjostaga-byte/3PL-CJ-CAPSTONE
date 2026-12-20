@@ -19,6 +19,6 @@ services:
       - key: ALLOWED_HOSTS
         value: .onrender.com,*.vercel.app,capstone-cj-final.vercel.app,threepl-cj-capstone.onrender.com
       - key: CSRF_TRUSTED_ORIGINS
-        value: https://*.onrender.com,https://*.vercel.app,https://capstone-cj-final.vercel.app,https://threepl-cj-capstone.onrender.com
+        value: https://*.onrender.com,https://*.vercel.app,https://capstone-cj-final.vercel.app,https://threepl-cj-capstone.onrender.com,http://127.0.0.1:8000
       - key: CORS_ALLOWED_ORIGIN_REGEXES
         value: "^https://.*\\.vercel\\.app$"

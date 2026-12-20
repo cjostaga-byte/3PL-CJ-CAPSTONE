@@ -13,6 +13,8 @@ import {
   AlertCircle,
   CheckCircle2,
   TrendingUp,
+  ExternalLink,
+  Loader2,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -44,10 +46,13 @@ export const PredictionsPage: React.FC = () => {
   const [horizonDays, setHorizonDays] = useState<number>(14);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
-  // Attrition filters
+  // Attrition filters & on-demand predictions (only predicted when Predict button is clicked)
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [selectedHubFilter, setSelectedHubFilter] = useState<string>('all');
   const [selectedRiskFilter, setSelectedRiskFilter] = useState<string>('all');
+  const [predictedById, setPredictedById] = useState<Record<number, any>>({});
+  const [predictingEmployeeId, setPredictingEmployeeId] = useState<number | null>(null);
+  const [predictError, setPredictError] = useState<string | null>(null);
   const [selectedEmployeeModal, setSelectedEmployeeModal] = useState<any | null>(null);
   const [currentPage, setCurrentPage] = useState<number>(1);
 
@@ -58,8 +63,29 @@ export const PredictionsPage: React.FC = () => {
 
   const handleForceRefresh = async () => {
     setIsRefreshing(true);
+    setPredictError(null);
     try {
       const fresh = await predictionsAPI.getOverview(horizonDays, true);
+      // Preserve only employees that the user already explicitly predicted
+      const predictedIds = Object.keys(predictedById).map(Number);
+      if (predictedIds.length > 0 && fresh?.attrition) {
+        const refreshedResults = await Promise.all(
+          predictedIds.map((id) => predictionsAPI.predictEmployee(id).catch(() => null))
+        );
+        const nextMap: Record<number, any> = {};
+        refreshedResults.forEach((pred) => {
+          if (pred && pred.employee_id != null) {
+            nextMap[Number(pred.employee_id)] = pred;
+          }
+        });
+        setPredictedById(nextMap);
+        const predsList = Object.values(nextMap);
+        fresh.attrition.employee_predictions = predsList;
+        fresh.attrition.total_analyzed = predsList.length;
+        fresh.attrition.high_risk_count = predsList.filter((e: any) => e.risk_level === 'High').length;
+        fresh.attrition.medium_risk_count = predsList.filter((e: any) => e.risk_level === 'Medium').length;
+        fresh.attrition.low_risk_count = predsList.filter((e: any) => e.risk_level === 'Low').length;
+      }
       queryClient.setQueryData(QUERY_KEYS.PREDICTIONS_OVERVIEW(horizonDays), fresh);
     } catch {
       await refetch();
@@ -68,28 +94,86 @@ export const PredictionsPage: React.FC = () => {
     }
   };
 
+  const handlePredictEmployee = async (emp: any) => {
+    const empId = Number(emp.employee_id);
+    setPredictingEmployeeId(empId);
+    setPredictError(null);
+    try {
+      const prediction = await predictionsAPI.predictEmployee(empId);
+      setPredictedById((prev) => {
+        const next = { ...prev, [empId]: prediction };
+        const predsList = Object.values(next);
+        queryClient.setQueryData(QUERY_KEYS.PREDICTIONS_OVERVIEW(horizonDays), (oldData: any) => {
+          if (!oldData?.attrition) return oldData;
+          return {
+            ...oldData,
+            attrition: {
+              ...oldData.attrition,
+              employee_predictions: predsList,
+              total_analyzed: predsList.length,
+              high_risk_count: predsList.filter((e: any) => e.risk_level === 'High').length,
+              medium_risk_count: predsList.filter((e: any) => e.risk_level === 'Medium').length,
+              low_risk_count: predsList.filter((e: any) => e.risk_level === 'Low').length,
+            },
+          };
+        });
+        return next;
+      });
+      setSelectedEmployeeModal(prediction);
+    } catch (err: any) {
+      setPredictError(err?.response?.data?.error || 'Unable to predict this employee right now.');
+    } finally {
+      setPredictingEmployeeId(null);
+    }
+  };
+
   const attrition = overviewData?.attrition;
   const leaveDemand = overviewData?.leave_demand;
   const staffingRisk = overviewData?.staffing_risk;
 
+  // Unpredicted active employee roster (Name & Hub only until Predict is clicked)
+  const activeRoster = useMemo(() => {
+    if (Array.isArray(attrition?.active_employees) && attrition.active_employees.length > 0) {
+      return attrition.active_employees;
+    }
+    return attrition?.employee_predictions || [];
+  }, [attrition]);
+
+  // Only employees whose Predict button was clicked
+  const predictedEmployeesList = useMemo(() => {
+    return Object.values(predictedById).sort(
+      (a: any, b: any) => Number(b.resignation_probability_pct || 0) - Number(a.resignation_probability_pct || 0)
+    );
+  }, [predictedById]);
+
+  const predictedCounts = useMemo(() => {
+    const high = predictedEmployeesList.filter((e: any) => e.risk_level === 'High').length;
+    const medium = predictedEmployeesList.filter((e: any) => e.risk_level === 'Medium').length;
+    const low = predictedEmployeesList.filter((e: any) => e.risk_level === 'Low').length;
+    return {
+      total: predictedEmployeesList.length,
+      high,
+      medium,
+      low,
+    };
+  }, [predictedEmployeesList]);
+
   // Filtered active employees
   const filteredEmployees = useMemo(() => {
-    if (!attrition?.employee_predictions) return [];
     const term = searchTerm.trim().toLowerCase();
-    return attrition.employee_predictions.filter((emp: any) => {
+    return activeRoster.filter((emp: any) => {
       const matchSearch =
         !term ||
         (emp.name || '').toLowerCase().includes(term) ||
-        (emp.code || '').toLowerCase().includes(term) ||
-        (emp.role || '').toLowerCase().includes(term) ||
         (emp.hub || '').toLowerCase().includes(term);
       const matchHub = selectedHubFilter === 'all' || emp.hub === selectedHubFilter;
+      const pred = predictedById[Number(emp.employee_id)];
       const matchRisk =
         selectedRiskFilter === 'all' ||
-        (emp.risk_level || '').toLowerCase() === selectedRiskFilter.toLowerCase();
+        (pred && (pred.risk_level || '').toLowerCase() === selectedRiskFilter.toLowerCase());
       return matchSearch && matchHub && matchRisk;
     });
-  }, [attrition, searchTerm, selectedHubFilter, selectedRiskFilter]);
+  }, [activeRoster, predictedById, searchTerm, selectedHubFilter, selectedRiskFilter]);
 
   React.useEffect(() => {
     setCurrentPage(1);
@@ -104,13 +188,12 @@ export const PredictionsPage: React.FC = () => {
 
   // Unique hubs list
   const uniqueHubs = useMemo(() => {
-    if (!attrition?.employee_predictions) return [];
     const hubs = new Set<string>();
-    attrition.employee_predictions.forEach((emp: any) => {
+    activeRoster.forEach((emp: any) => {
       if (emp.hub) hubs.add(emp.hub);
     });
     return Array.from(hubs).sort();
-  }, [attrition]);
+  }, [activeRoster]);
 
   // Top Turnover Drivers chart data
   const featureImportanceData = useMemo(() => {
@@ -121,11 +204,10 @@ export const PredictionsPage: React.FC = () => {
     }));
   }, [attrition]);
 
-  // Hub-level at-risk concentration chart data
+  // Hub-level at-risk concentration chart data (ONLY from predicted/clicked employees)
   const hubRiskConcentration = useMemo(() => {
-    if (!attrition?.employee_predictions) return [];
     const counts: Record<string, { hub: string; high: number; medium: number; totalFlagged: number }> = {};
-    attrition.employee_predictions.forEach((emp: any) => {
+    predictedEmployeesList.forEach((emp: any) => {
       if (emp.risk_level === 'High' || emp.risk_level === 'Medium') {
         const h = emp.hub || 'Unassigned';
         if (!counts[h]) counts[h] = { hub: h, high: 0, medium: 0, totalFlagged: 0 };
@@ -137,7 +219,7 @@ export const PredictionsPage: React.FC = () => {
     return Object.values(counts)
       .sort((a, b) => b.totalFlagged - a.totalFlagged)
       .slice(0, 8);
-  }, [attrition]);
+  }, [predictedEmployeesList]);
 
   // Leave demand chart series
   const dailyForecastData = useMemo(() => {
@@ -191,22 +273,23 @@ export const PredictionsPage: React.FC = () => {
     }));
   }, [staffingRisk]);
 
-  // Client-side insights fallbacks in case older API payloads lack `insights`
+  // Plain-English insights computed ONLY from employees predicted so far
   const attritionInsights: string[] = useMemo(() => {
-    if (Array.isArray(attrition?.insights) && attrition.insights.length > 0) {
-      return attrition.insights;
+    const totalStaff = activeRoster.length;
+    if (totalStaff === 0) return ['No active staff records available for evaluation.'];
+    if (predictedCounts.total === 0) {
+      return [
+        `${totalStaff} active employees loaded. Click Predict on an employee in the table below to run Linear Regression and Random Forest prediction for that employee.`,
+      ];
     }
-    if (!attrition) return [];
-    const total = Number(attrition.total_analyzed || 0);
-    const high = Number(attrition.high_risk_count || 0);
-    const med = Number(attrition.medium_risk_count || 0);
-    const low = Number(attrition.low_risk_count || Math.max(0, total - high - med));
-    if (total === 0) return ['No active staff records available for evaluation.'];
-    const stablePct = Math.round((low / total) * 100);
-    return [
-      `${stablePct}% of evaluated active staff (${low} of ${total}) show low turnover risk. ${high} flagged high risk and ${med} on the medium watchlist.`,
+    const lines = [
+      `Predicted ${predictedCounts.total} of ${totalStaff} active employees so far: ${predictedCounts.high} High Risk, ${predictedCounts.medium} Medium Watchlist, and ${predictedCounts.low} Low Risk.`,
     ];
-  }, [attrition]);
+    if (Array.isArray(attrition?.insights) && attrition.insights.length > 1) {
+      lines.push(attrition.insights[1]);
+    }
+    return lines;
+  }, [activeRoster.length, predictedCounts, attrition]);
 
   const leaveInsights: string[] = useMemo(() => {
     if (Array.isArray(leaveDemand?.insights) && leaveDemand.insights.length > 0) {
@@ -348,29 +431,44 @@ export const PredictionsPage: React.FC = () => {
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                     <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 sm:p-5">
                       <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                        Active Staff Evaluated
+                        Active Staff Roster
                       </div>
                       <div className="text-2xl font-bold text-slate-900 dark:text-white mt-1.5 tabular-nums">
-                        {attrition.total_analyzed}
+                        {activeRoster.length}
                       </div>
                       <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                        Currently active employees
+                        Available to predict individually
                       </div>
                     </div>
 
                     <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 sm:p-5">
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                          High Risk
+                          Predicted Employees
+                        </span>
+                        <span className="w-2 h-2 rounded-full bg-slate-500" />
+                      </div>
+                      <div className="text-2xl font-bold text-slate-900 dark:text-white mt-1.5 tabular-nums">
+                        {predictedCounts.total}
+                      </div>
+                      <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                        Predicted only when Predict is clicked
+                      </div>
+                    </div>
+
+                    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 sm:p-5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                          High Risk (Predicted)
                         </span>
                         <span className="w-2 h-2 rounded-full bg-[#8B0000]" title="High Priority" />
                       </div>
                       <div className="text-2xl font-bold text-slate-900 dark:text-white mt-1.5 tabular-nums">
-                        {attrition.high_risk_count}
+                        {predictedCounts.high}
                       </div>
                       <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                        {attrition.total_analyzed > 0
-                          ? `${((attrition.high_risk_count / attrition.total_analyzed) * 100).toFixed(1)}% of workforce (≥60% score)`
+                        {predictedCounts.total > 0
+                          ? `${((predictedCounts.high / predictedCounts.total) * 100).toFixed(1)}% of predicted (≥60%)`
                           : 'Score ≥ 60%'}
                       </div>
                     </div>
@@ -378,34 +476,15 @@ export const PredictionsPage: React.FC = () => {
                     <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 sm:p-5">
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                          Medium Watchlist
-                        </span>
-                        <span className="w-2 h-2 rounded-full bg-amber-500" />
-                      </div>
-                      <div className="text-2xl font-bold text-slate-900 dark:text-white mt-1.5 tabular-nums">
-                        {attrition.medium_risk_count}
-                      </div>
-                      <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                        {attrition.total_analyzed > 0
-                          ? `${((attrition.medium_risk_count / attrition.total_analyzed) * 100).toFixed(1)}% of workforce (30%–59%)`
-                          : 'Score 30%–59%'}
-                      </div>
-                    </div>
-
-                    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 sm:p-5">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                          Low Risk (Stable)
+                          Medium / Low (Predicted)
                         </span>
                         <span className="w-2 h-2 rounded-full bg-emerald-600" />
                       </div>
                       <div className="text-2xl font-bold text-slate-900 dark:text-white mt-1.5 tabular-nums">
-                        {attrition.low_risk_count ?? Math.max(0, attrition.total_analyzed - attrition.high_risk_count - attrition.medium_risk_count)}
+                        {predictedCounts.medium} / {predictedCounts.low}
                       </div>
                       <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                        {attrition.total_analyzed > 0
-                          ? `${(((attrition.low_risk_count ?? 0) / attrition.total_analyzed) * 100).toFixed(1)}% steady retention`
-                          : 'Score < 30%'}
+                        Watchlist (30%–59%) / Low (&lt;30%)
                       </div>
                     </div>
                   </div>
@@ -489,8 +568,10 @@ export const PredictionsPage: React.FC = () => {
                       </div>
 
                       {hubRiskConcentration.length === 0 ? (
-                        <div className="h-60 flex items-center justify-center text-xs text-slate-500">
-                          No employees are currently flagged High or Medium risk.
+                        <div className="h-60 flex items-center justify-center text-xs text-slate-500 text-center px-4">
+                          {predictedCounts.total === 0
+                            ? 'No employees predicted yet. Click Predict on an employee in the table below.'
+                            : 'None of the predicted employees so far are flagged High or Medium risk.'}
                         </div>
                       ) : (
                         <div className="h-60">
@@ -522,7 +603,7 @@ export const PredictionsPage: React.FC = () => {
                     </div>
                   </div>
 
-                  {/* Employee Risk Table */}
+                  {/* Employee Risk Table (Name, Hub, Predict only — predicts on-demand when clicked) */}
                   <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
                     <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                       <div>
@@ -530,7 +611,7 @@ export const PredictionsPage: React.FC = () => {
                           Employee Resignation Risk List
                         </h2>
                         <p className="text-xs text-slate-500 dark:text-slate-400">
-                          Active employees ranked by estimated turnover probability based on attendance, overtime, and tenure
+                          Click Predict on an employee to run Linear Regression and Random Forest prediction for that person
                         </p>
                       </div>
 
@@ -539,7 +620,7 @@ export const PredictionsPage: React.FC = () => {
                           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                           <input
                             type="text"
-                            placeholder="Search name, ID, role, hub..."
+                            placeholder="Search name or hub..."
                             value={searchTerm}
                             onChange={(e) => setSearchTerm(e.target.value)}
                             className="w-full pl-8 pr-3 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-slate-400"
@@ -563,112 +644,90 @@ export const PredictionsPage: React.FC = () => {
                         <select
                           value={selectedRiskFilter}
                           onChange={(e) => setSelectedRiskFilter(e.target.value)}
-                          aria-label="Filter by Risk Level"
+                          aria-label="Filter predicted employees by Risk Level"
                           className="py-1.5 px-2.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200 focus:outline-none"
                         >
-                          <option value="all">All Risk Levels</option>
-                          <option value="high">High Risk</option>
-                          <option value="medium">Medium Risk</option>
-                          <option value="low">Low Risk</option>
+                          <option value="all">All Employees</option>
+                          <option value="high">Predicted: High Risk</option>
+                          <option value="medium">Predicted: Medium Risk</option>
+                          <option value="low">Predicted: Low Risk</option>
                         </select>
                       </div>
                     </div>
 
+                    {predictError && (
+                      <div className="px-4 py-2.5 bg-red-50 dark:bg-red-950/30 border-b border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 flex items-center justify-between">
+                        <span>{predictError}</span>
+                        <button
+                          onClick={() => setPredictError(null)}
+                          className="text-red-600 hover:underline ml-2"
+                        >
+                          Dismiss
+                        </button>
+                      </div>
+                    )}
+
                     <div className="overflow-x-auto">
-                      <table className="w-full text-xs sm:text-sm text-left min-w-[780px]">
+                      <table className="w-full text-xs sm:text-sm text-left">
                         <thead>
                           <tr className="bg-slate-50 dark:bg-slate-950/60 text-slate-500 dark:text-slate-400 text-xs font-medium border-b border-slate-200 dark:border-slate-800">
-                            <th className="py-3 px-4">Employee</th>
-                            <th className="py-3 px-4">Delivery Hub & Role</th>
-                            <th className="py-3 px-3 whitespace-nowrap">Age / Tenure</th>
-                            <th className="py-3 px-3 text-right whitespace-nowrap">Overtime</th>
-                            <th className="py-3 px-3 text-right whitespace-nowrap">Attendance</th>
-                            <th className="py-3 px-4 whitespace-nowrap">Risk Level</th>
-                            <th className="py-3 px-4">Main Reason</th>
-                            <th className="py-3 px-4 text-right whitespace-nowrap">Details</th>
+                            <th className="py-3 px-4">Name</th>
+                            <th className="py-3 px-4">Hub</th>
+                            <th className="py-3 px-4 text-right whitespace-nowrap">Predict</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                           {paginatedEmployees.length === 0 ? (
                             <tr>
-                              <td colSpan={8} className="py-10 text-center text-sm text-slate-500">
+                              <td colSpan={3} className="py-10 text-center text-sm text-slate-500">
                                 No matching employees found.
                               </td>
                             </tr>
                           ) : (
                             paginatedEmployees.map((emp: any) => {
-                              const isHigh = emp.risk_level === 'High';
-                              const isMed = emp.risk_level === 'Medium';
-                              const prob = Number(emp.resignation_probability_pct || 0);
+                              const empId = Number(emp.employee_id);
+                              const pred = predictedById[empId];
+                              const isPredicting = predictingEmployeeId === empId;
+                              const isHigh = pred?.risk_level === 'High';
+                              const isMed = pred?.risk_level === 'Medium';
+
                               return (
                                 <tr
-                                  key={emp.employee_id}
+                                  key={empId}
                                   className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
                                 >
-                                  <td className="py-3 px-4">
-                                    <div className="font-medium text-slate-900 dark:text-white">
-                                      {emp.name}
-                                    </div>
-                                    <div className="text-[11px] text-slate-400 font-mono">{emp.code}</div>
+                                  <td className="py-3 px-4 font-medium text-slate-900 dark:text-white">
+                                    {emp.name}
                                   </td>
-                                  <td className="py-3 px-4">
-                                    <div className="text-slate-800 dark:text-slate-200">{emp.hub || 'Unassigned'}</div>
-                                    <div className="text-xs text-slate-500 dark:text-slate-400">{emp.role}</div>
-                                  </td>
-                                  <td className="py-3 px-3 whitespace-nowrap tabular-nums">
-                                    <div className="text-slate-800 dark:text-slate-200">{emp.age} yrs</div>
-                                    <div className="text-[11px] text-slate-500">{Number(emp.tenure_years || 0).toFixed(1)} yrs</div>
-                                  </td>
-                                  <td className="py-3 px-3 text-right whitespace-nowrap tabular-nums text-slate-800 dark:text-slate-200">
-                                    {Number(emp.overtime_hours || 0).toFixed(1)}h
-                                  </td>
-                                  <td className="py-3 px-3 text-right whitespace-nowrap tabular-nums text-slate-800 dark:text-slate-200 font-medium">
-                                    {Number(emp.attendance_rate || 0).toFixed(1)}%
-                                  </td>
-                                  <td className="py-3 px-4 whitespace-nowrap">
-                                    <div className="flex items-center gap-2">
-                                      <div className="w-16 bg-slate-100 dark:bg-slate-800 h-1.5 rounded-full overflow-hidden">
-                                        <div
-                                          className="h-full rounded-full"
-                                          style={{
-                                            width: `${Math.min(100, prob)}%`,
-                                            backgroundColor: isHigh
-                                              ? BRAND_ACCENT
-                                              : isMed
-                                              ? '#D97706'
-                                              : '#64748B',
-                                          }}
-                                        />
-                                      </div>
-                                      <span className="font-semibold text-xs text-slate-900 dark:text-white tabular-nums">
-                                        {prob.toFixed(1)}%
-                                      </span>
-                                    </div>
-                                    <div className="mt-1">
-                                      <span
-                                        className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-medium ${
-                                          isHigh
-                                            ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
-                                            : isMed
-                                            ? 'bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/60'
-                                            : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
-                                        }`}
-                                      >
-                                        {isHigh && <span className="w-1.5 h-1.5 rounded-full bg-[#8B0000]" />}
-                                        {emp.risk_level}
-                                      </span>
-                                    </div>
-                                  </td>
-                                  <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-300">
-                                    {emp.primary_factor}
+                                  <td className="py-3 px-4 text-slate-700 dark:text-slate-300">
+                                    {emp.hub || 'Unassigned'}
                                   </td>
                                   <td className="py-3 px-4 text-right whitespace-nowrap">
-                                    <button
-                                      onClick={() => setSelectedEmployeeModal(emp)}
-                                      className="px-2.5 py-1 text-xs rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 font-medium transition-colors"
-                                    >
-                                      View
-                                    </button>
+                                    <div className="inline-flex items-center justify-end gap-2">
+                                      {pred && (
+                                        <span
+                                          className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-medium tabular-nums ${
+                                            isHigh
+                                              ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                                              : isMed
+                                              ? 'bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/60'
+                                              : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                                          }`}
+                                        >
+                                          {isHigh && <span className="w-1.5 h-1.5 rounded-full bg-[#8B0000]" />}
+                                          {Number(pred.resignation_probability_pct || 0).toFixed(1)}% ({pred.risk_level})
+                                        </span>
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={() => handlePredictEmployee(emp)}
+                                        disabled={isPredicting}
+                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-md bg-[#8B0000] hover:bg-[#700000] text-white font-medium transition-colors disabled:opacity-60"
+                                      >
+                                        {isPredicting && <Loader2 size={12} className="animate-spin" />}
+                                        <span>{isPredicting ? 'Predicting...' : 'Predict'}</span>
+                                      </button>
+                                    </div>
                                   </td>
                                 </tr>
                               );
@@ -708,6 +767,82 @@ export const PredictionsPage: React.FC = () => {
                       </div>
                     )}
                   </div>
+
+                  {/* Verified ML Models & Formula References */}
+                  {Array.isArray(attrition?.model_references) && attrition.model_references.length > 0 && (
+                    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-4 sm:p-5 space-y-3">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div>
+                          <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+                            Verified Algorithms &amp; Formula References (Linear Regression &amp; Random Forest)
+                          </h2>
+                          <p className="text-xs text-slate-500 dark:text-slate-400">
+                            Active primary model: <span className="font-medium text-slate-700 dark:text-slate-200">{attrition.model_name}</span>
+                          </p>
+                        </div>
+                      </div>
+
+                      {Array.isArray(attrition.model_evaluations) && attrition.model_evaluations.length > 0 && (
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                          {attrition.model_evaluations.map((ev: any) => (
+                            <div key={ev.model_name} className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 text-xs space-y-1">
+                              <div className="font-semibold text-slate-900 dark:text-white flex items-center justify-between">
+                                <span>{ev.model_name}</span>
+                                <span className="text-[11px] font-normal text-slate-500">F1: {ev.f1_score}% · AUC: {ev.roc_auc}%</span>
+                              </div>
+                              <div className="text-slate-600 dark:text-slate-400 tabular-nums">
+                                Accuracy: {ev.accuracy}% · Precision: {ev.precision}% · Recall: {ev.recall}% · RMSE: {ev.rmse}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="space-y-2">
+                        {attrition.model_references.map((ref: any, idx: number) => (
+                          <div key={idx} className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 text-xs space-y-1">
+                            <div className="font-semibold text-slate-800 dark:text-slate-200">{ref.model}</div>
+                            <div className="font-mono text-[11px] text-slate-600 dark:text-slate-400 break-all">{ref.formula}</div>
+                            <div className="flex flex-wrap gap-3 pt-1">
+                              {ref.url && (
+                                <a
+                                  href={ref.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 text-[#8B0000] dark:text-red-400 hover:underline font-medium"
+                                >
+                                  <span>Documentation</span>
+                                  <ExternalLink size={11} />
+                                </a>
+                              )}
+                              {ref.api_url && (
+                                <a
+                                  href={ref.api_url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 text-[#8B0000] dark:text-red-400 hover:underline font-medium"
+                                >
+                                  <span>scikit-learn API</span>
+                                  <ExternalLink size={11} />
+                                </a>
+                              )}
+                              {ref.paper_url && (
+                                <a
+                                  href={ref.paper_url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 text-[#8B0000] dark:text-red-400 hover:underline font-medium"
+                                >
+                                  <span>Breiman (2001) Paper</span>
+                                  <ExternalLink size={11} />
+                                </a>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1212,27 +1347,46 @@ export const PredictionsPage: React.FC = () => {
               </button>
             </div>
 
-            <div className="p-4 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex items-center justify-between">
-              <div>
-                <div className="text-xs text-slate-500 dark:text-slate-400">Estimated Resignation Risk</div>
-                <div className="text-2xl font-bold text-slate-900 dark:text-white tabular-nums mt-0.5">
-                  {Number(selectedEmployeeModal.resignation_probability_pct || 0).toFixed(1)}%
+            <div className="p-4 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400">
+                    Predicted Resignation Risk ({selectedEmployeeModal.selected_model || 'ML Model'})
+                  </div>
+                  <div className="text-2xl font-bold text-slate-900 dark:text-white tabular-nums mt-0.5">
+                    {Number(selectedEmployeeModal.resignation_probability_pct || 0).toFixed(1)}%
+                  </div>
+                </div>
+                <span
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium ${
+                    selectedEmployeeModal.risk_level === 'High'
+                      ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                      : selectedEmployeeModal.risk_level === 'Medium'
+                      ? 'bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/60'
+                      : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                  }`}
+                >
+                  {selectedEmployeeModal.risk_level === 'High' && (
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#8B0000]" />
+                  )}
+                  {selectedEmployeeModal.risk_level} Risk
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-200 dark:border-slate-700 text-xs">
+                <div className="p-2 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                  <div className="text-[11px] text-slate-500">Linear Regression (OLS)</div>
+                  <div className="font-semibold text-slate-900 dark:text-white tabular-nums mt-0.5">
+                    {Number(selectedEmployeeModal.linear_regression_pct ?? 0).toFixed(1)}%
+                  </div>
+                </div>
+                <div className="p-2 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                  <div className="text-[11px] text-slate-500">Random Forest</div>
+                  <div className="font-semibold text-slate-900 dark:text-white tabular-nums mt-0.5">
+                    {Number(selectedEmployeeModal.random_forest_pct ?? 0).toFixed(1)}%
+                  </div>
                 </div>
               </div>
-              <span
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium ${
-                  selectedEmployeeModal.risk_level === 'High'
-                    ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
-                    : selectedEmployeeModal.risk_level === 'Medium'
-                    ? 'bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/60'
-                    : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
-                }`}
-              >
-                {selectedEmployeeModal.risk_level === 'High' && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#8B0000]" />
-                )}
-                {selectedEmployeeModal.risk_level} Risk
-              </span>
             </div>
 
             <div className="grid grid-cols-3 gap-2 text-center">
@@ -1258,7 +1412,7 @@ export const PredictionsPage: React.FC = () => {
 
             <div className="space-y-2">
               <h4 className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
-                Contributing Factors
+                Linear Regression OLS Contributions
               </h4>
               <div className="space-y-2">
                 {selectedEmployeeModal.top_contributing_factors?.length ? (
@@ -1296,6 +1450,28 @@ export const PredictionsPage: React.FC = () => {
                 )}
               </div>
             </div>
+
+            {Array.isArray(selectedEmployeeModal.model_references) && selectedEmployeeModal.model_references.length > 0 && (
+              <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/40 space-y-1.5 text-[11px]">
+                <div className="font-semibold text-slate-700 dark:text-slate-300">
+                  Verified Formula References
+                </div>
+                <div className="flex flex-wrap gap-3">
+                  {selectedEmployeeModal.model_references.map((ref: any, idx: number) => (
+                    <a
+                      key={idx}
+                      href={ref.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-[#8B0000] dark:text-red-400 hover:underline font-medium"
+                    >
+                      <span>{ref.model}</span>
+                      <ExternalLink size={10} />
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex justify-end">
               <button

@@ -4591,8 +4591,9 @@ class PaymentAccountViewSet(viewsets.ModelViewSet):
 class AttritionPredictionView(APIView):
     """
     GET /api/predictions/attrition/
-    Returns multi-variable ML employee attrition risk predictions,
-    model evaluations, and feature explainability.
+    Trains Linear Regression and Random Forest models and returns model evaluations,
+    feature importance, formula references, and the active employee roster (unpredicted
+    until individual Predict requests are triggered).
     """
     permission_classes = [IsAuthenticated]
 
@@ -4600,16 +4601,55 @@ class AttritionPredictionView(APIView):
         from django.core.cache import cache
         from .ml.attrition_model import train_and_evaluate_attrition_models
         force_refresh = request.query_params.get('refresh', '').lower() == 'true'
-        cache_key = 'prediction_attrition_data_v2'
+        cache_key = 'prediction_attrition_data_v3'
 
         if not force_refresh:
             cached = cache.get(cache_key)
             if cached:
                 return Response(cached, status=status.HTTP_200_OK)
 
-        data = train_and_evaluate_attrition_models()
+        data = train_and_evaluate_attrition_models(predict_employees=False)
         cache.set(cache_key, data, timeout=600)
         return Response(data, status=status.HTTP_200_OK)
+
+
+class SingleEmployeeAttritionPredictView(APIView):
+    """
+    POST /api/predictions/attrition/predict/  {"employee_id": 123}
+    GET  /api/predictions/attrition/predict/?employee_id=123
+    Predicts resignation risk ONLY for the requested active employee using
+    Linear Regression and Random Forest.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def _handle(self, employee_id_raw):
+        from .ml.attrition_model import predict_employee_attrition
+        if employee_id_raw is None or str(employee_id_raw).strip() == '':
+            return Response(
+                {'error': 'employee_id is required.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            emp_id = int(employee_id_raw)
+        except (TypeError, ValueError):
+            return Response(
+                {'error': 'employee_id must be a valid integer.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            result = predict_employee_attrition(emp_id)
+            return Response(result, status=status.HTTP_200_OK)
+        except LookupError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_404_NOT_FOUND)
+        except ValueError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request):
+        return self._handle(request.data.get('employee_id'))
+
+    def get(self, request):
+        return self._handle(request.query_params.get('employee_id'))
 
 
 class LeaveDemandPredictionView(APIView):
@@ -4625,7 +4665,7 @@ class LeaveDemandPredictionView(APIView):
         from .ml.leave_demand_model import forecast_future_leave_demand
         days = int(request.query_params.get('days', 14))
         force_refresh = request.query_params.get('refresh', '').lower() == 'true'
-        cache_key = f'prediction_leave_demand_v2_{days}'
+        cache_key = f'prediction_leave_demand_v3_{days}'
 
         if not force_refresh:
             cached = cache.get(cache_key)
@@ -4640,7 +4680,7 @@ class LeaveDemandPredictionView(APIView):
 class WorkforceStaffingRiskView(APIView):
     """
     GET /api/predictions/workforce-risk/?days=14
-    Synthesizes Attrition + Leave Demand + Workload into Quantitative
+    Synthesizes Hub-level ML Turnover + Leave Demand into Quantitative
     Available Workforce and Staffing Gaps by Hub.
     """
     permission_classes = [IsAuthenticated]
@@ -4650,7 +4690,7 @@ class WorkforceStaffingRiskView(APIView):
         from .ml.workforce_risk_model import evaluate_workforce_staffing_risk
         days = int(request.query_params.get('days', 14))
         force_refresh = request.query_params.get('refresh', '').lower() == 'true'
-        cache_key = f'prediction_workforce_risk_v2_{days}'
+        cache_key = f'prediction_workforce_risk_v3_{days}'
 
         if not force_refresh:
             cached = cache.get(cache_key)
@@ -4665,7 +4705,8 @@ class WorkforceStaffingRiskView(APIView):
 class PredictionsOverviewView(APIView):
     """
     GET /api/predictions/overview/
-    Unified endpoint returning complete predictive intelligence suite.
+    Unified endpoint returning trained Linear Regression & Random Forest models,
+    unpredicted employee roster, leave demand forecast, and hub staffing coverage.
     """
     permission_classes = [IsAuthenticated]
 
@@ -4677,16 +4718,15 @@ class PredictionsOverviewView(APIView):
 
         days = int(request.query_params.get('days', 14))
         force_refresh = request.query_params.get('refresh', '').lower() == 'true'
-        cache_key = f'predictions_overview_v2_{days}'
+        cache_key = f'predictions_overview_v3_{days}'
 
         if not force_refresh:
             cached_result = cache.get(cache_key)
             if cached_result:
                 return Response(cached_result, status=status.HTTP_200_OK)
 
-        attrition = train_and_evaluate_attrition_models()
+        attrition = train_and_evaluate_attrition_models(predict_employees=False)
         leave = forecast_future_leave_demand(days_ahead=days)
-        # Pass already computed attrition and leave models to avoid duplicate execution
         risk = evaluate_workforce_staffing_risk(horizon_days=days, attrition_data=attrition, leave_data=leave)
 
         payload = {
@@ -4695,11 +4735,10 @@ class PredictionsOverviewView(APIView):
             'staffing_risk': risk,
             'generated_at': timezone.now().isoformat(),
         }
-        # Cache overview and sub-model caches for 15 minutes (900s)
         cache.set(cache_key, payload, timeout=900)
-        cache.set('prediction_attrition_data_v2', attrition, timeout=900)
-        cache.set(f'prediction_leave_demand_v2_{days}', leave, timeout=900)
-        cache.set(f'prediction_workforce_risk_v2_{days}', risk, timeout=900)
+        cache.set('prediction_attrition_data_v3', attrition, timeout=900)
+        cache.set(f'prediction_leave_demand_v3_{days}', leave, timeout=900)
+        cache.set(f'prediction_workforce_risk_v3_{days}', risk, timeout=900)
 
         return Response(payload, status=status.HTTP_200_OK)
 

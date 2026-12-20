@@ -585,6 +585,12 @@ export const predictionsAPI = {
     const response = await apiClient.get(API_ENDPOINTS.PREDICTIONS_ATTRITION);
     return response.data;
   },
+  predictEmployee: async (employeeId: number) => {
+    const response = await apiClient.post(API_ENDPOINTS.PREDICTIONS_ATTRITION_PREDICT, {
+      employee_id: employeeId,
+    });
+    return response.data;
+  },
   getLeaveDemand: async (days: number = 14) => {
     const response = await apiClient.get(API_ENDPOINTS.PREDICTIONS_LEAVE_DEMAND, { params: { days } });
     return response.data;

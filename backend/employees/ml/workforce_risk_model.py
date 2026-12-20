@@ -1,14 +1,50 @@
 """
 Integrated Workforce Staffing & Hub Coverage Risk Model
 3PL Workforce Management System
-Combines Employee Attrition + Future Leave Demand + Hub Coverage Targets
+
+Uses ONLY verified scikit-learn algorithms:
+  1. Linear Regression (Ordinary Least Squares)
+     https://scikit-learn.org/stable/modules/linear_model.html#ordinary-least-squares
+     https://scikit-learn.org/stable/modules/generated/sklearn.linear_model.LinearRegression.html
+  2. Random Forest Regressor (Breiman, 2001)
+     https://scikit-learn.org/stable/modules/ensemble.html#forests-of-randomized-trees
+     https://scikit-learn.org/stable/modules/generated/sklearn.ensemble.RandomForestRegressor.html
+     https://link.springer.com/article/10.1023/A:1010933404324
+
+Combines hub-level ML turnover prediction + ML Leave Demand forecast + 90% shift coverage target.
+Does NOT run individual employee predictions behind the scenes.
 """
 
 import math
 from typing import Dict, Any, List
-from employees.models import Hub
-from employees.ml.attrition_model import train_and_evaluate_attrition_models
+import numpy as np
+from django.utils import timezone
+from sklearn.linear_model import LinearRegression
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+
+from employees.models import Hub, Employee, Attendance, ManualAttendance, Payroll
 from employees.ml.leave_demand_model import forecast_future_leave_demand
+
+WORKFORCE_MODEL_REFERENCES = [
+    {
+        'model': 'Linear Regression (Ordinary Least Squares)',
+        'formula': 'r_hat_h = w_0 + sum(w_j * z_hj), minimizing ||Z*w - r||_2^2',
+        'description': 'Predicts hub turnover rate from hub-level historical attendance, overtime, tenure, and role mix.',
+        'url': 'https://scikit-learn.org/stable/modules/linear_model.html#ordinary-least-squares',
+        'api_url': 'https://scikit-learn.org/stable/modules/generated/sklearn.linear_model.LinearRegression.html',
+    },
+    {
+        'model': 'Random Forest Regressor',
+        'formula': 'r_hat_h = (1/T) * sum_{k=1..T} h_k(z_h)',
+        'description': 'Bootstrap-aggregated ensemble of regression trees predicting hub turnover rate (Breiman, 2001).',
+        'url': 'https://scikit-learn.org/stable/modules/ensemble.html#forests-of-randomized-trees',
+        'api_url': 'https://scikit-learn.org/stable/modules/generated/sklearn.ensemble.RandomForestRegressor.html',
+        'paper_url': 'https://link.springer.com/article/10.1023/A:1010933404324',
+    },
+]
 
 
 def _allocate_float_counts(total: int, weights: List[float]) -> List[int]:
@@ -28,20 +64,126 @@ def _allocate_float_counts(total: int, weights: List[float]) -> List[int]:
     return floors
 
 
-def _horizon_attrition_weight(emp: Dict[str, Any], horizon_days: int) -> float:
+def _predict_hub_turnover_rates(hubs: List[Hub]) -> tuple[Dict[int, float], str, List[Dict[str, Any]]]:
     """
-    Convert an employee's annual/overall resignation probability (%) into an expected
-    departure probability within the specific `horizon_days` window.
-    High-risk staff carry higher near-term likelihood than low-risk baseline staff.
+    Train Linear Regression and Random Forest Regressor on hub-level aggregate
+    historical records to estimate each hub's turnover rate without predicting
+    individual employees.
     """
-    prob = float(emp.get('resignation_probability_pct', 0.0)) / 100.0
-    if prob >= 0.60:
-        window_days = 180.0
-    elif prob >= 0.30:
-        window_days = 270.0
+    today = timezone.now().date()
+    employees = list(
+        Employee.objects.only('id', 'hub_id', 'status', 'position', 'hired_date').all()
+    )
+
+    att_by_emp: Dict[int, List[str]] = {}
+    for emp_id, st in ManualAttendance.objects.values_list('employee_id', 'status'):
+        att_by_emp.setdefault(emp_id, []).append((st or '').strip().lower())
+    for emp_id, st in Attendance.objects.values_list('employee_id', 'status'):
+        att_by_emp.setdefault(emp_id, []).append((st or '').strip().lower())
+
+    ot_by_emp: Dict[int, List[float]] = {}
+    for emp_id, ot in Payroll.objects.values_list('employee_id', 'overtime_hours'):
+        ot_by_emp.setdefault(emp_id, []).append(float(ot or 0.0))
+
+    emps_by_hub: Dict[int, List[Employee]] = {}
+    for emp in employees:
+        if emp.hub_id:
+            emps_by_hub.setdefault(emp.hub_id, []).append(emp)
+
+    hub_rows = []
+    hub_ids_with_data = []
+
+    for hub in hubs:
+        h_emps = emps_by_hub.get(hub.id, [])
+        total_staff = len(h_emps)
+        if total_staff == 0:
+            continue
+
+        active_count = sum(1 for e in h_emps if e.status == 'Active')
+        resigned_count = sum(1 for e in h_emps if e.status in ('Resign', 'AWOL', 'Blacklist'))
+        rider_count = sum(
+            1 for e in h_emps
+            if any(k in (e.position or '').lower() for k in ('rider', 'driver', 'courier'))
+        )
+
+        tenures = []
+        att_rates = []
+        ot_vals = []
+        for e in h_emps:
+            if e.hired_date:
+                tenures.append(max(0.1, (today - e.hired_date).days / 365.25))
+            else:
+                tenures.append(1.0)
+            statuses = att_by_emp.get(e.id, [])
+            if statuses:
+                attended = sum(1 for s in statuses if 'absent' not in s)
+                att_rates.append(attended / len(statuses))
+            else:
+                att_rates.append(1.0)
+            emp_ots = ot_by_emp.get(e.id, [])
+            ot_vals.append(sum(emp_ots) / len(emp_ots) if emp_ots else 0.0)
+
+        hub_rows.append([
+            float(total_staff),
+            float(rider_count / total_staff),
+            float(sum(att_rates) / len(att_rates)),
+            float(sum(ot_vals) / len(ot_vals)),
+            float(sum(tenures) / len(tenures)),
+        ])
+        hub_ids_with_data.append((hub.id, float(resigned_count / total_staff)))
+
+    if len(hub_rows) < 2:
+        return {h.id: 0.0 for h in hubs}, 'Random Forest Regressor', []
+
+    X = np.array(hub_rows, dtype=float)
+    y = np.array([rate for _, rate in hub_ids_with_data], dtype=float)
+
+    if len(hub_rows) >= 8:
+        X_tr, X_val, y_tr, y_val = train_test_split(X, y, test_size=0.25, random_state=42)
     else:
-        window_days = 365.0
-    return min(1.0, prob * (horizon_days / window_days))
+        X_tr, X_val, y_tr, y_val = X, X, y, y
+
+    scaler_val = StandardScaler()
+    X_tr_s = scaler_val.fit_transform(X_tr)
+    X_val_s = scaler_val.transform(X_val)
+
+    lr_val = LinearRegression()
+    rf_val = RandomForestRegressor(n_estimators=100, max_depth=4, random_state=42, n_jobs=-1)
+    lr_val.fit(X_tr_s, y_tr)
+    rf_val.fit(X_tr_s, y_tr)
+
+    lr_preds_val = np.clip(lr_val.predict(X_val_s), 0.0, 1.0)
+    rf_preds_val = np.clip(rf_val.predict(X_val_s), 0.0, 1.0)
+
+    def _metrics(name: str, yt: np.ndarray, yp: np.ndarray) -> Dict[str, Any]:
+        return {
+            'model_name': name,
+            'mae': round(float(mean_absolute_error(yt, yp)), 4),
+            'rmse': round(float(np.sqrt(mean_squared_error(yt, yp))), 4),
+            'r2_score': round(float(r2_score(yt, yp)) if len(yt) >= 2 else 0.0, 4),
+        }
+
+    lr_ev = _metrics('Linear Regression', y_val, lr_preds_val)
+    rf_ev = _metrics('Random Forest Regressor', y_val, rf_preds_val)
+    evaluations = [lr_ev, rf_ev]
+
+    selected_name = 'Random Forest Regressor' if rf_ev['rmse'] <= lr_ev['rmse'] else 'Linear Regression'
+
+    full_scaler = StandardScaler()
+    X_full_s = full_scaler.fit_transform(X)
+    lr_full = LinearRegression()
+    rf_full = RandomForestRegressor(n_estimators=100, max_depth=4, random_state=42, n_jobs=-1)
+    lr_full.fit(X_full_s, y)
+    rf_full.fit(X_full_s, y)
+
+    selected = rf_full if selected_name == 'Random Forest Regressor' else lr_full
+    predicted_rates = np.clip(selected.predict(X_full_s), 0.0, 1.0)
+
+    rate_map: Dict[int, float] = {h.id: 0.0 for h in hubs}
+    for (hub_id, _), pred_rate in zip(hub_ids_with_data, predicted_rates):
+        rate_map[hub_id] = float(pred_rate)
+
+    return rate_map, selected_name, evaluations
 
 
 def _build_staffing_insights(
@@ -114,22 +256,18 @@ def evaluate_workforce_staffing_risk(
     leave_data: Dict[str, Any] | None = None,
 ) -> Dict[str, Any]:
     """
-    Synthesize Attrition Probability and Leave Demand forecasts with
-    Hub-level shift coverage targets.
+    Synthesize hub-level Linear Regression & Random Forest turnover estimates
+    and Leave Demand ML forecasts against the 90% hub shift coverage target.
 
-    Exact Equations (matching both summary and per-hub table):
+    Exact Equations:
       Estimated Available = max(0, Active - Predicted Leaves - Projected Attrition)
       Net Gap             = Estimated Available - Required Workers
-                            (Negative = Deficit/Shortage, 0/+ = Balanced/Surplus)
     """
     horizon_days = max(1, min(90, int(horizon_days or 14)))
 
-    if attrition_data is None:
-        attrition_data = train_and_evaluate_attrition_models()
     if leave_data is None:
         leave_data = forecast_future_leave_demand(days_ahead=horizon_days)
 
-    emp_predictions = attrition_data.get('employee_predictions', [])
     hub_leaves_by_id = {
         h['hub_id']: int(h['predicted_leaves'])
         for h in leave_data.get('hub_leave_demand', [])
@@ -141,25 +279,19 @@ def evaluate_workforce_staffing_risk(
     }
 
     hubs = list(Hub.objects.only('id', 'name', 'location', 'city').order_by('name'))
+    active_by_hub: Dict[int, int] = {}
+    for emp in Employee.objects.filter(status='Active').only('id', 'hub_id'):
+        if emp.hub_id:
+            active_by_hub[emp.hub_id] = active_by_hub.get(emp.hub_id, 0) + 1
 
-    emps_by_hub_id: Dict[int, List[Dict[str, Any]]] = {}
-    emps_by_hub_name: Dict[str, List[Dict[str, Any]]] = {}
-    for e in emp_predictions:
-        if e.get('status') == 'Active':
-            if e.get('hub_id') is not None:
-                emps_by_hub_id.setdefault(int(e['hub_id']), []).append(e)
-            emps_by_hub_name.setdefault(e.get('hub', ''), []).append(e)
+    hub_turnover_rates, selected_model_name, model_evaluations = _predict_hub_turnover_rates(hubs)
 
-    # First pass: collect raw expected attrition per hub so integer totals sum cleanly
+    # Pro-rata horizon conversion from hub annual turnover rate (horizon_days / 365)
     hub_raw_attr_weights: List[float] = []
-    hub_active_lists: List[List[Dict[str, Any]]] = []
     for hub in hubs:
-        hub_emps = emps_by_hub_id.get(hub.id)
-        if hub_emps is None:
-            hub_emps = emps_by_hub_name.get(hub.name, [])
-        hub_active_lists.append(hub_emps)
-        raw_attr = sum(_horizon_attrition_weight(e, horizon_days) for e in hub_emps)
-        hub_raw_attr_weights.append(raw_attr)
+        current_active = active_by_hub.get(hub.id, 0)
+        rate = hub_turnover_rates.get(hub.id, 0.0)
+        hub_raw_attr_weights.append(current_active * rate * (horizon_days / 365.0))
 
     total_attrition_target = int(round(sum(hub_raw_attr_weights)))
     allocated_hub_attrition = _allocate_float_counts(total_attrition_target, hub_raw_attr_weights)
@@ -172,8 +304,7 @@ def evaluate_workforce_staffing_risk(
     total_required_all = 0
 
     for idx, hub in enumerate(hubs):
-        hub_emps = hub_active_lists[idx]
-        current_active = len(hub_emps)
+        current_active = active_by_hub.get(hub.id, 0)
 
         predicted_leave = hub_leaves_by_id.get(
             hub.id,
@@ -186,14 +317,9 @@ def evaluate_workforce_staffing_risk(
             allocated_hub_attrition[idx],
         )
 
-        # Exact transparent headcount arithmetic
         estimated_available = max(0, current_active - predicted_leave - predicted_attrition)
-
-        # 90% shift coverage target (allows ~10% normal rest-day / schedule rotation)
         required_workers = max(1, int(round(current_active * 0.90))) if current_active > 0 else 0
 
-        # Standardized Sign Convention:
-        # Negative = Shortage / Deficit; 0 or Positive = Balanced / Surplus
         staffing_gap = estimated_available - required_workers
         deficit = max(0, required_workers - estimated_available)
         deficit_ratio = deficit / max(1, required_workers)
@@ -243,7 +369,6 @@ def evaluate_workforce_staffing_risk(
         total_available_all += estimated_available
         total_required_all += required_workers
 
-    # Sort hubs so those needing attention (largest negative gap) appear first
     hub_records.sort(key=lambda r: (r['staffing_gap'], -r['current_active']))
 
     total_gap_all = total_available_all - total_required_all
@@ -272,6 +397,10 @@ def evaluate_workforce_staffing_risk(
     return {
         'horizon_days': horizon_days,
         'overall_risk': overall_risk,
+        'model_name': selected_model_name,
+        'models_used': ['Linear Regression', 'Random Forest Regressor'],
+        'model_evaluations': model_evaluations,
+        'model_references': WORKFORCE_MODEL_REFERENCES,
         'total_active_workers': total_active_all,
         'total_required_workers': total_required_all,
         'total_predicted_leave': total_leave_all,

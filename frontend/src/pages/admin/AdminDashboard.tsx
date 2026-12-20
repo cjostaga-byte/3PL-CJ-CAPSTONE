@@ -23,6 +23,7 @@ import { Sidebar } from '@/components/Sidebar';
 import { MobileAdminDashboardView } from './MobileAdminDashboardView';
 import { AdminDashboardOverview } from '@/components/AdminDashboardOverview';
 import { LazyViewport } from '@/components/LazyViewport';
+import { env } from '@/env';
 
 
 const FitBoundsComponent = ({
@@ -495,7 +496,7 @@ export const AdminDashboard = () => {
       {/* OPENSTREETMAP - Same as Delivery Centers */}
       <TileLayer
         attribution=""
-        url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+        url={env.VITE_OSM_TILE_URL}
       />
 
       {/* AUTO FIT */}

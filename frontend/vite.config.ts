@@ -93,7 +93,7 @@ export default defineConfig({
     port: 5173,
     proxy: {
       '/api': {
-        target: 'https://threepl-cj-capstone.onrender.com',
+        target: 'http://127.0.0.1:8000',
         changeOrigin: true,
         secure: true,
         rewrite: (path) => path

@@ -1,16 +1,31 @@
 """
 Future Leave Demand Forecasting Model
 3PL Workforce Management System
+
+Uses ONLY verified scikit-learn algorithms and statistical intervals:
+  1. Linear Regression (Ordinary Least Squares)
+     https://scikit-learn.org/stable/modules/linear_model.html#ordinary-least-squares
+     https://scikit-learn.org/stable/modules/generated/sklearn.linear_model.LinearRegression.html
+  2. Random Forest Regressor (Breiman, 2001)
+     https://scikit-learn.org/stable/modules/ensemble.html#forests-of-randomized-trees
+     https://scikit-learn.org/stable/modules/generated/sklearn.ensemble.RandomForestRegressor.html
+     https://link.springer.com/article/10.1023/A:1010933404324
+  3. Residual Standard Error & Student-t Prediction Interval (NIST/SEMATECH 4.1.3.2)
+     https://en.wikipedia.org/wiki/Prediction_interval
 """
 
 import math
 from datetime import date, timedelta
 from typing import Dict, Any, List
+import numpy as np
+from scipy import stats
+from sklearn.linear_model import LinearRegression
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 from django.utils import timezone
 
 from employees.models import Employee, LeaveRequest, Hub
 
-# Philippine National Holidays & Peak Logistics periods (month, day)
 PH_HOLIDAY_DATES = [
     (1, 1, "New Year's Day"),
     (4, 9, "Araw ng Kagitingan"),
@@ -25,6 +40,30 @@ PH_HOLIDAY_DATES = [
     (12, 25, "Christmas Day"),
     (12, 30, "Rizal Day"),
     (12, 31, "New Year's Eve"),
+]
+
+LEAVE_MODEL_REFERENCES = [
+    {
+        'model': 'Linear Regression (Ordinary Least Squares)',
+        'formula': 'y_hat(t) = w_0 + sum(w_j * x_j(t)), minimizing ||X*w - y||_2^2',
+        'description': 'Predicts daily leave count from calendar features (weekday, weekend, holiday proximity, trend).',
+        'url': 'https://scikit-learn.org/stable/modules/linear_model.html#ordinary-least-squares',
+        'api_url': 'https://scikit-learn.org/stable/modules/generated/sklearn.linear_model.LinearRegression.html',
+    },
+    {
+        'model': 'Random Forest Regressor',
+        'formula': 'y_hat(t) = (1/T) * sum_{k=1..T} h_k(x(t))',
+        'description': 'Bootstrap-aggregated ensemble of regression trees minimizing squared error (Breiman, 2001).',
+        'url': 'https://scikit-learn.org/stable/modules/ensemble.html#forests-of-randomized-trees',
+        'api_url': 'https://scikit-learn.org/stable/modules/generated/sklearn.ensemble.RandomForestRegressor.html',
+        'paper_url': 'https://link.springer.com/article/10.1023/A:1010933404324',
+    },
+    {
+        'model': '95% Regression Prediction Interval',
+        'formula': 'y_hat +/- t_{0.975, n-p-1} * s_residual * sqrt(H)',
+        'description': 'Interval computed from actual model residual standard error and Student-t critical value.',
+        'url': 'https://en.wikipedia.org/wiki/Prediction_interval',
+    },
 ]
 
 
@@ -56,10 +95,24 @@ def _is_holiday_proximate(target_date: date, window_days: int = 3) -> int:
     return 0
 
 
+def _build_date_features(target_date: date, origin_date: date) -> List[float]:
+    """Calendar and trend features for daily leave demand modeling."""
+    dow = target_date.weekday()
+    return [
+        float(dow),
+        1.0 if dow in (5, 6) else 0.0,
+        1.0 if dow == 0 else 0.0,
+        1.0 if dow == 4 else 0.0,
+        float(_is_holiday_proximate(target_date)),
+        float(target_date.day),
+        float((target_date - origin_date).days),
+    ]
+
+
 def _allocate_counts(total: int, weights: List[int]) -> List[int]:
     """
     Distribute an integer `total` proportionally across buckets using
-    largest-remainder rounding so the bucket sum matches `total` exactly.
+    largest-remainder (Hamilton) rounding so bucket sums equal `total`.
     """
     if total <= 0 or not weights:
         return [0] * len(weights)
@@ -93,6 +146,7 @@ def _build_leave_insights(
     days_ahead: int,
     total_predicted: int,
     scheduled_overlapping: int,
+    selected_model: str,
     daily_forecasts: List[Dict[str, Any]],
     hub_leave_demand: List[Dict[str, Any]],
     role_leave_demand: List[Dict[str, Any]],
@@ -111,7 +165,7 @@ def _build_leave_insights(
     )
 
     insights.append(
-        f'Projected {total_predicted} leave request{"s" if total_predicted != 1 else ""} over the next {days_ahead} days '
+        f'{selected_model} projects {total_predicted} leave request{"s" if total_predicted != 1 else ""} over the next {days_ahead} days '
         f'(about {avg_per_day} per day across all hubs).{peak_str}{sched_str}'
     )
 
@@ -134,23 +188,38 @@ def _build_leave_insights(
     if nearby_holidays:
         insights.append(
             f'Holiday period alert: {", ".join(nearby_holidays[:2])} fall{"s" if len(nearby_holidays) == 1 else ""} near this window, '
-            f'which typically raises leave requests before and after the holiday.'
+            f'which is captured in the calendar features.'
         )
 
     return insights
 
 
+def _eval_regression(name: str, y_true: np.ndarray, y_pred: np.ndarray) -> Dict[str, Any]:
+    mae = float(mean_absolute_error(y_true, y_pred))
+    rmse = float(np.sqrt(mean_squared_error(y_true, y_pred)))
+    try:
+        r2 = float(r2_score(y_true, y_pred)) if len(y_true) >= 2 else 0.0
+    except Exception:
+        r2 = 0.0
+    return {
+        'model_name': name,
+        'mae': round(mae, 3),
+        'rmse': round(rmse, 3),
+        'r2_score': round(r2, 3),
+    }
+
+
 def forecast_future_leave_demand(days_ahead: int = 14) -> Dict[str, Any]:
     """
-    Predict future leave demand over `days_ahead` days using historical leave velocity,
-    already-scheduled requests, active headcount, weekday patterns, and Philippine holidays.
+    Forecast future daily leave demand over `days_ahead` days using ONLY
+    Linear Regression (OLS) and Random Forest Regressor trained on historical
+    daily leave request counts from the database.
     """
     days_ahead = max(1, min(90, int(days_ahead or 14)))
     today = timezone.now().date()
     forecast_start = today
     forecast_end = today + timedelta(days=days_ahead - 1)
 
-    # 1. Fetch active workforce
     active_employees = list(
         Employee.objects.filter(status='Active').only('id', 'position', 'employment_type', 'hub_id')
     )
@@ -168,19 +237,18 @@ def forecast_future_leave_demand(days_ahead: int = 14) -> Dict[str, Any]:
         if emp.hub_id:
             hub_staff_counts[emp.hub_id] = hub_staff_counts.get(emp.hub_id, 0) + 1
 
-    riders_count = role_counts['Riders & Drivers']
-
-    # 2. Fetch Hubs
     hubs = list(Hub.objects.only('id', 'name').order_by('name'))
 
-    # 3. Historical leave request velocity (company-wide, past 90 days)
-    ninety_days_ago = today - timedelta(days=90)
-    total_recent_leaves = LeaveRequest.objects.filter(
-        start_date__gte=ninety_days_ago,
-        start_date__lte=today,
-    ).count()
+    # Historical leave requests (up to 180 days back)
+    lookback_floor = today - timedelta(days=180)
+    historical_leaves = list(
+        LeaveRequest.objects.filter(
+            start_date__lte=today,
+            end_date__gte=lookback_floor,
+            status__in=['approved', 'pending'],
+        ).only('id', 'start_date', 'end_date')
+    )
 
-    # Check actual filed requests overlapping the upcoming forecast window
     upcoming_leaves = list(
         LeaveRequest.objects.filter(
             start_date__lte=forecast_end,
@@ -190,76 +258,137 @@ def forecast_future_leave_demand(days_ahead: int = 14) -> Dict[str, Any]:
     )
     scheduled_overlapping = len(upcoming_leaves)
 
-    # Daily baseline rate across the WHOLE active workforce (no artificial /20 multiplier)
-    baseline_floor = max(0.10, total_active * 0.0005) if total_active > 0 else 0.15
-    if total_recent_leaves > 0:
-        hist_daily_rate = total_recent_leaves / 90.0
-        # Blend empirical 90-day velocity with headcount floor so sparse months remain sensible
-        daily_base_leave_rate = max(hist_daily_rate, total_active * 0.0003)
-    else:
-        daily_base_leave_rate = baseline_floor
-
-    # 4. Daily forecasts for exact `days_ahead` days
+    # Build daily historical (X, y) dataset from actual LeaveRequest spans
     daily_forecasts: List[Dict[str, Any]] = []
-    accumulated_expected = 0.0
-    variance_sum = 0.0
+    model_evaluations: List[Dict[str, Any]] = []
+    selected_model_name = 'Random Forest Regressor'
+    lr_total_pred = 0.0
+    rf_total_pred = 0.0
 
-    # Mild fatigue factor when field riders exceed 50% of active staff
-    rider_share_mult = 1.10 if total_active > 0 and (riders_count / total_active) > 0.50 else 1.0
+    if historical_leaves:
+        min_hist_date = max(lookback_floor, min(lv.start_date for lv in historical_leaves))
+        max_hist_date = min(today, max(lv.end_date for lv in historical_leaves))
+        if max_hist_date < min_hist_date:
+            max_hist_date = min_hist_date
+        # Ensure at least 7 days in series when a single recent leave exists
+        if (max_hist_date - min_hist_date).days < 6:
+            max_hist_date = min(today, min_hist_date + timedelta(days=6))
 
-    for offset in range(days_ahead):
-        current_d = forecast_start + timedelta(days=offset)
-        day_of_week = current_d.weekday()  # 0=Mon, 6=Sun
-        is_weekend = day_of_week in (5, 6)
-        is_shoulder = day_of_week in (0, 4)  # Mon / Fri
-        holiday_near = _is_holiday_proximate(current_d)
+        num_hist_days = (max_hist_date - min_hist_date).days + 1
+        hist_dates = [min_hist_date + timedelta(days=i) for i in range(num_hist_days)]
 
-        # Normalized day multiplier (average week stays ~1.0x; holiday weeks rise ~1.4x)
-        if holiday_near:
-            day_mult = 1.40
-        elif is_shoulder:
-            day_mult = 1.18
-        elif is_weekend:
-            day_mult = 0.72
+        X_hist = np.array([_build_date_features(d, min_hist_date) for d in hist_dates], dtype=float)
+        y_hist = np.array([
+            sum(1 for lv in historical_leaves if lv.start_date <= d <= lv.end_date)
+            for d in hist_dates
+        ], dtype=float)
+
+        if len(hist_dates) >= 10:
+            split_idx = max(7, int(len(hist_dates) * 0.8))
+            X_tr, X_val = X_hist[:split_idx], X_hist[split_idx:]
+            y_tr, y_val = y_hist[:split_idx], y_hist[split_idx:]
         else:
-            day_mult = 0.96
+            X_tr, X_val = X_hist, X_hist
+            y_tr, y_val = y_hist, y_hist
 
-        # Count already-scheduled active requests covering this specific day
-        scheduled_on_day = sum(
-            1 for lv in upcoming_leaves
-            if lv.start_date <= current_d <= lv.end_date
+        lr_val = LinearRegression()
+        rf_val = RandomForestRegressor(n_estimators=100, max_depth=6, random_state=42, n_jobs=-1)
+        lr_val.fit(X_tr, y_tr)
+        rf_val.fit(X_tr, y_tr)
+
+        lr_val_pred = np.maximum(0.0, lr_val.predict(X_val))
+        rf_val_pred = np.maximum(0.0, rf_val.predict(X_val))
+
+        lr_eval = _eval_regression('Linear Regression', y_val, lr_val_pred)
+        rf_eval = _eval_regression('Random Forest Regressor', y_val, rf_val_pred)
+        model_evaluations = [lr_eval, rf_eval]
+
+        selected_model_name = (
+            'Random Forest Regressor'
+            if rf_eval['rmse'] <= lr_eval['rmse']
+            else 'Linear Regression'
         )
 
-        modeled_day = daily_base_leave_rate * day_mult * rider_share_mult
-        expected_day_leaves = max(float(scheduled_on_day), modeled_day)
-        day_std = max(0.15, expected_day_leaves * 0.28)
+        # Re-fit both models on full historical dataset
+        lr_full = LinearRegression()
+        rf_full = RandomForestRegressor(n_estimators=100, max_depth=6, random_state=42, n_jobs=-1)
+        lr_full.fit(X_hist, y_hist)
+        rf_full.fit(X_hist, y_hist)
 
-        accumulated_expected += expected_day_leaves
-        variance_sum += (day_std ** 2)
+        selected_model = rf_full if selected_model_name == 'Random Forest Regressor' else lr_full
+        hist_fitted = np.maximum(0.0, selected_model.predict(X_hist))
+        residuals = y_hist - hist_fitted
+        dof = max(1, len(y_hist) - X_hist.shape[1] - 1)
+        residual_std = float(np.sqrt(np.sum(residuals ** 2) / dof))
+        t_crit = float(stats.t.ppf(0.975, df=dof))
 
-        daily_forecasts.append({
-            'date': current_d.strftime('%Y-%m-%d'),
-            'day_name': current_d.strftime('%a'),
-            'day_of_week': current_d.strftime('%a'),
-            'expected_leaves': round(expected_day_leaves, 2),
-            'predicted_leave_count': round(expected_day_leaves, 2),
-            'scheduled_leaves': scheduled_on_day,
-            'holiday_proximate': bool(holiday_near),
-            'high_demand_day': bool(is_shoulder or holiday_near),
-        })
+        accumulated_expected = 0.0
+        for offset in range(days_ahead):
+            current_d = forecast_start + timedelta(days=offset)
+            x_fut = np.array([_build_date_features(current_d, min_hist_date)], dtype=float)
+            lr_day = max(0.0, float(lr_full.predict(x_fut)[0]))
+            rf_day = max(0.0, float(rf_full.predict(x_fut)[0]))
 
-    total_predicted = max(scheduled_overlapping, int(round(accumulated_expected)))
-    std_total = math.sqrt(variance_sum)
+            model_day = rf_day if selected_model_name == 'Random Forest Regressor' else lr_day
+            scheduled_on_day = sum(
+                1 for lv in upcoming_leaves if lv.start_date <= current_d <= lv.end_date
+            )
+            expected_day_leaves = max(float(scheduled_on_day), model_day)
 
-    # 95% Prediction Interval
-    lower_bound = max(scheduled_overlapping, int(round(accumulated_expected - 1.96 * std_total)))
-    upper_bound = max(total_predicted, int(round(accumulated_expected + 1.96 * std_total)))
+            lr_total_pred += lr_day
+            rf_total_pred += rf_day
+            accumulated_expected += expected_day_leaves
 
-    # 5. Distribute total_predicted across Hubs using exact largest-remainder allocation
+            dow = current_d.weekday()
+            holiday_near = _is_holiday_proximate(current_d)
+            daily_forecasts.append({
+                'date': current_d.strftime('%Y-%m-%d'),
+                'day_name': current_d.strftime('%a'),
+                'day_of_week': current_d.strftime('%a'),
+                'expected_leaves': round(expected_day_leaves, 2),
+                'predicted_leave_count': round(expected_day_leaves, 2),
+                'linear_regression_pred': round(lr_day, 2),
+                'random_forest_pred': round(rf_day, 2),
+                'scheduled_leaves': scheduled_on_day,
+                'holiday_proximate': bool(holiday_near),
+                'high_demand_day': bool(dow in (0, 4) or holiday_near),
+            })
+
+        total_predicted = max(scheduled_overlapping, int(round(accumulated_expected)))
+        interval_half_width = t_crit * residual_std * math.sqrt(days_ahead)
+        lower_bound = max(scheduled_overlapping, int(round(accumulated_expected - interval_half_width)))
+        upper_bound = max(total_predicted, int(round(accumulated_expected + interval_half_width)))
+    else:
+        # No historical leaves yet: only already-filed upcoming leaves exist
+        accumulated_expected = 0.0
+        for offset in range(days_ahead):
+            current_d = forecast_start + timedelta(days=offset)
+            scheduled_on_day = sum(
+                1 for lv in upcoming_leaves if lv.start_date <= current_d <= lv.end_date
+            )
+            accumulated_expected += float(scheduled_on_day)
+            dow = current_d.weekday()
+            holiday_near = _is_holiday_proximate(current_d)
+            daily_forecasts.append({
+                'date': current_d.strftime('%Y-%m-%d'),
+                'day_name': current_d.strftime('%a'),
+                'day_of_week': current_d.strftime('%a'),
+                'expected_leaves': float(scheduled_on_day),
+                'predicted_leave_count': float(scheduled_on_day),
+                'linear_regression_pred': 0.0,
+                'random_forest_pred': 0.0,
+                'scheduled_leaves': scheduled_on_day,
+                'holiday_proximate': bool(holiday_near),
+                'high_demand_day': bool(dow in (0, 4) or holiday_near),
+            })
+        total_predicted = scheduled_overlapping
+        lower_bound = scheduled_overlapping
+        upper_bound = scheduled_overlapping
+
+    # Proportional largest-remainder apportionment across hubs and roles
     hub_leave_demand: List[Dict[str, Any]] = []
     if hubs:
         hub_weights = [hub_staff_counts.get(h.id, 0) for h in hubs]
-        # Only distribute if at least one hub has staff; otherwise uniform small weights
         if sum(hub_weights) == 0:
             hub_weights = [1 for _ in hubs]
         allocated_hub_leaves = _allocate_counts(total_predicted, hub_weights)
@@ -274,11 +403,10 @@ def forecast_future_leave_demand(days_ahead: int = 14) -> Dict[str, Any]:
                 'active_staff': hub_staff,
                 'expected_leaves': hub_pred,
                 'predicted_leaves': hub_pred,
-                'expected_range': f"{max(0, hub_pred - 1)}–{hub_pred + 2}",
+                'expected_range': f"{max(0, hub_pred - 1)}–{hub_pred + 1}",
                 'risk_status': 'Elevated' if hub_staff > 0 and (hub_pred / hub_staff) >= 0.05 else 'Normal',
             })
 
-    # 6. Distribute total_predicted across Roles using exact largest-remainder allocation
     role_order = ['Riders & Drivers', 'Warehouse & Hub Ops', 'Admin, HR & Support']
     role_impacts = {
         'Riders & Drivers': 'Direct route delivery coverage',
@@ -303,6 +431,7 @@ def forecast_future_leave_demand(days_ahead: int = 14) -> Dict[str, Any]:
         days_ahead=days_ahead,
         total_predicted=total_predicted,
         scheduled_overlapping=scheduled_overlapping,
+        selected_model=selected_model_name,
         daily_forecasts=daily_forecasts,
         hub_leave_demand=hub_leave_demand,
         role_leave_demand=role_leave_demand,
@@ -319,6 +448,8 @@ def forecast_future_leave_demand(days_ahead: int = 14) -> Dict[str, Any]:
         'active_workforce': total_active,
         'predicted_leave_requests': total_predicted,
         'scheduled_leave_requests': scheduled_overlapping,
+        'linear_regression_total': round(lr_total_pred, 1),
+        'random_forest_total': round(rf_total_pred, 1),
         'daily_average': round(total_predicted / max(1, days_ahead), 1),
         'expected_range_min': lower_bound,
         'expected_range_max': upper_bound,
@@ -327,6 +458,9 @@ def forecast_future_leave_demand(days_ahead: int = 14) -> Dict[str, Any]:
         'daily_forecasts': daily_forecasts,
         'hub_leave_demand': hub_leave_demand,
         'role_leave_demand': role_leave_demand,
-        'model_name': 'Historical Velocity & Calendar Regression',
+        'model_name': selected_model_name,
+        'models_used': ['Linear Regression', 'Random Forest Regressor'],
+        'model_evaluations': model_evaluations,
+        'model_references': LEAVE_MODEL_REFERENCES,
         'insights': insights,
     }

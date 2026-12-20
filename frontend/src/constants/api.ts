@@ -1,35 +1,6 @@
-const PRODUCTION_API_URL = 'https://threepl-cj-capstone.onrender.com/api';
+import { env } from '@/env';
 
-/** If VITE_API_URL is only scheme+host (e.g. Render root), normalize to `/api`. */
-function normalizeEnvApiBase(raw: string): string {
-  const trimmed = raw.replace(/\/$/, '');
-  try {
-    const u = new URL(trimmed);
-    const path = u.pathname.replace(/\/$/, '') || '/';
-    if (path === '/') {
-      u.pathname = '/api';
-      return `${u.origin}/api`;
-    }
-    return trimmed;
-  } catch {
-    return trimmed;
-  }
-}
-
-/**
- * Always resolves to VITE_API_URL (when set) or the Render backend directly.
- * Frontend connects directly to the hosted Render backend in all environments.
- */
-function resolveApiBaseUrl(): string {
-  const raw = import.meta.env.VITE_API_URL?.trim();
-  if (raw) {
-    return normalizeEnvApiBase(raw);
-  }
-
-  return PRODUCTION_API_URL;
-}
-
-export const API_BASE_URL = resolveApiBaseUrl();
+export const API_BASE_URL = env.VITE_API_URL;
 
 /** Build an absolute `/api/...` or full URL without duplicating slashes. */
 export function apiUrl(pathRelativeToApiRoot: string): string {
@@ -120,6 +91,7 @@ export const API_ENDPOINTS = {
   // Predictive Analytics
   PREDICTIONS_OVERVIEW: '/predictions/overview/',
   PREDICTIONS_ATTRITION: '/predictions/attrition/',
+  PREDICTIONS_ATTRITION_PREDICT: '/predictions/attrition/predict/',
   PREDICTIONS_LEAVE_DEMAND: '/predictions/leave-demand/',
   PREDICTIONS_WORKFORCE_RISK: '/predictions/workforce-risk/',
 } as const;

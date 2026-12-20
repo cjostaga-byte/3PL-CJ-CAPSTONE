@@ -4,6 +4,8 @@ node_modules/
 **/__pycache__/
 *.pyc
 .env
+.env*
+!.env.example
 dist/
 build/
 .DS_Store
@@ -11,4 +13,3 @@ build/
 backend/data.json
 *.sqlite3
 db.sqlite3
-.env*

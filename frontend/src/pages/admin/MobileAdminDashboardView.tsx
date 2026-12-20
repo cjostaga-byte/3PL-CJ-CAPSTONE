@@ -9,6 +9,7 @@ import { useNavigate } from 'react-router-dom';
 import { useTheme } from '@/context/ThemeContext';
 import AdminMobileProfile from '@/components/AdminMobileProfile';
 import { AdminDashboardOverview } from '@/components/AdminDashboardOverview';
+import { env } from '@/env';
 import {
   getHubCoordinates,
   getLiveLocationCoordinates,
@@ -165,7 +166,7 @@ export const MobileAdminDashboardView = ({
           
           <div className={`h-[250px] w-full ${isDarkMode ? 'bg-[#0B1120]' : 'bg-gray-100'}`}>
             <MapContainer center={[14.5995, 120.9842]} zoom={6} style={{ width: '100%', height: '100%' }}>
-              <TileLayer attribution="" url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
+              <TileLayer attribution="" url={env.VITE_OSM_TILE_URL} />
               <FitBoundsComponent mapHubs={filteredHubs} getCoords={getHubCoordinates} />
               {filteredHubs.map((hub: any) => {
                 const [lat, lng] = getHubCoordinates(hub);
