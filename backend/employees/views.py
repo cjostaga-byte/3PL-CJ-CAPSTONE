@@ -19,32 +19,43 @@ import os
 import json
 import gzip
 from .models import Hub, Employee, EditRequest, LeaveRequest, Attendance, ManualAttendance, LiveLocation, Payroll, EmployeeDocument, ActivityLog, SecurityAlert, HRPermission, SavedImage, PaymentAccount
+from .permissions import (
+    ALLOWED_EDIT_REQUEST_FIELDS,
+    IsAdminOrHR,
+    IsAdminRole,
+    get_employee_for_user,
+    is_admin_or_hr,
+    is_admin_user,
+    is_hr_user,
+    is_regular_employee,
+    resolve_activity_location,
+)
 
 
-# ── Custom Pagination Classes ──────────────────────────────────────────────────
+# ── Custom Pagination Classes (max 10 records per page by default) ────────────
 
 class StandardResultsSetPagination(PageNumberPagination):
-    """50 items per page — for Attendance records and similar mid-size datasets."""
-    page_size = 50
+    """10 items per page — consistent default across mid-size datasets."""
+    page_size = 10
     page_size_query_param = 'page_size'
-    max_page_size = 200
+    max_page_size = 100
 
 
 class LargeResultsSetPagination(PageNumberPagination):
-    """100 items per page — for Activity Logs and Security Alerts."""
-    page_size = 100
+    """10 items per page — paginated Activity Logs and Security Alerts."""
+    page_size = 10
     page_size_query_param = 'page_size'
-    max_page_size = 500
+    max_page_size = 100
 
 
 class FlexibleEmployeePagination(PageNumberPagination):
     """
     Flexible pagination for EmployeeViewSet:
-    - If `page` or `page_size` query param is provided: returns paginated { count, total_pages, results }.
-    - If `page` is NOT provided (legacy unpaginated callers): returns unpaginated list for 100% backward compatibility.
+    - If `page` or `page_size` query param is provided: returns paginated { count, total_pages, results } (default 10/page).
+    - If `page` is NOT provided (legacy unpaginated callers): returns unpaginated list for backward compatibility.
     - If `paginate=false` or `page_size=all`: explicitly disables pagination for exports.
     """
-    page_size = 20
+    page_size = 10
     page_size_query_param = 'page_size'
     max_page_size = 100
 
@@ -110,13 +121,13 @@ def get_managed_hub_ids(user):
 
 
 def _require_hr_permission(request, perm_field, detail=None):
-    """Enforce HRPermission flags for HR users; Admins bypass."""
+    """Enforce HRPermission flags for HR users; Admins bypass; regular Employees are always denied."""
     user = getattr(request, 'user', None)
     if not user or not user.is_authenticated:
         raise PermissionDenied('Authentication required.')
     if user.is_superuser:
         return
-    emp = getattr(user, 'employee', None)
+    emp = get_employee_for_user(user)
     if not emp:
         if user.is_staff:
             return
@@ -131,6 +142,9 @@ def _require_hr_permission(request, perm_field, detail=None):
             raise PermissionDenied(detail or 'HR permissions are not configured.')
         if not getattr(perms, perm_field, False):
             raise PermissionDenied(detail or 'You do not have permission to perform this action.')
+        return
+    # Any non-Admin, non-HR role (e.g., regular Employee) is denied.
+    raise PermissionDenied(detail or 'You do not have permission to perform this action.')
 
 from .serializers import (
     HubSerializer, EmployeeSerializer, EmployeeListSerializer, EmployeeLiteSerializer, EmployeeCreateSerializer, EmployeeDocumentSerializer,
@@ -180,9 +194,78 @@ class HubViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated]
     pagination_class = None
 
+    def get_permissions(self):
+        if self.action in ('create', 'update', 'partial_update', 'destroy'):
+            return [IsAdminRole()]
+        return [IsAuthenticated()]
+
     def get_queryset(self):
         qs = Hub.objects.annotate(_employee_count=Count('employees')).order_by('name')
         return apply_hr_hub_filter(qs, self.request.user, hub_field='id')
+
+    def list(self, request, *args, **kwargs):
+        from django.core.cache import cache
+        managed_hub_ids = get_managed_hub_ids(request.user)
+        scope_key = 'all' if managed_hub_ids is None else ','.join(str(i) for i in sorted(managed_hub_ids))
+        cache_key = f'hubs_list_{scope_key}'
+        if request.query_params.get('refresh', '').lower() != 'true':
+            cached = cache.get(cache_key)
+            if cached is not None:
+                return Response(cached)
+        queryset = self.filter_queryset(self.get_queryset())
+        serializer = self.get_serializer(queryset, many=True)
+        cache.set(cache_key, serializer.data, timeout=300)
+        return Response(serializer.data)
+
+    def _invalidate_hub_cache(self):
+        from django.core.cache import cache
+        cache.delete('hubs_list_all')
+
+    def perform_create(self, serializer):
+        serializer.save()
+        self._invalidate_hub_cache()
+
+    def perform_update(self, serializer):
+        serializer.save()
+        self._invalidate_hub_cache()
+
+    def perform_destroy(self, instance):
+        instance.delete()
+        self._invalidate_hub_cache()
+
+
+class AwolEmployeesView(APIView):
+    """
+    Dedicated paginated endpoint returning only AWOL employee records (10 per page).
+    GET /api/awol/?page=1&page_size=10&hub_id=&search=
+    """
+    permission_classes = [IsAdminOrHR]
+
+    def get(self, request):
+        qs = (
+            Employee.objects.filter(status='AWOL')
+            .select_related('hub')
+            .order_by('-updated_at', '-id')
+        )
+        qs = apply_hr_hub_filter(qs, request.user, hub_field='hub')
+        hub_id = request.query_params.get('hub_id')
+        if hub_id:
+            try:
+                qs = qs.filter(hub_id=int(hub_id))
+            except (ValueError, TypeError):
+                pass
+        search = (request.query_params.get('search') or '').strip()
+        if search:
+            qs = qs.filter(
+                Q(firstname__icontains=search)
+                | Q(lastname__icontains=search)
+                | Q(employee_id__icontains=search)
+                | Q(jtp_code__icontains=search)
+            )
+        paginator = StandardResultsSetPagination()
+        page = paginator.paginate_queryset(qs, request)
+        serializer = EmployeeLiteSerializer(page, many=True)
+        return paginator.get_paginated_response(serializer.data)
 
 # Module-level cache for philippine_locations.json — loaded once per process, never reloaded.
 # This avoids reading + JSON-parsing a large file on every MetaView request.
@@ -454,6 +537,9 @@ class EmployeeViewSet(viewsets.ModelViewSet):
                     )
                 )
         queryset = apply_hr_hub_filter(queryset, self.request.user, hub_field='hub')
+        # Strict RBAC: regular Employees can only see their own employee record.
+        if is_regular_employee(self.request.user):
+            return queryset.filter(user=self.request.user)
         hub_id = self.request.query_params.get('hub_id')
         if hub_id:
             try:
@@ -767,12 +853,13 @@ def logout_view(request):
         emp.last_activity = None
         emp.save(update_fields=['last_activity'])
         LiveLocation.objects.filter(employee=emp).delete()
+        location_label = resolve_activity_location(emp, client_ip, allow_network=True)
         ActivityLog.objects.create(
             user=request.user,
             employee=emp,
             role=emp.role,
             action='logout',
-            details=f'{request.user.username} logged out from {client_ip}',
+            details=f'{request.user.username} logged out from {location_label}',
             ip_address=client_ip,
         )
     except Employee.DoesNotExist:
@@ -1129,6 +1216,9 @@ class AttendanceViewSet(viewsets.ModelViewSet):
             Prefetch('saved_images', queryset=SavedImage.objects.only('id', 'image_type', 'attendance_id'))
         ).order_by('-date', '-clock_in_time')
         queryset = apply_hr_hub_filter(queryset, self.request.user, hub_field='employee__hub')
+        # Strict RBAC: regular Employees can only see their own attendance records.
+        if is_regular_employee(self.request.user):
+            queryset = queryset.filter(employee__user=self.request.user)
         hub_id = self.request.query_params.get('hub_id')
         employee_id = self.request.query_params.get('employee_id')
         date = self.request.query_params.get('date')
@@ -1137,7 +1227,7 @@ class AttendanceViewSet(viewsets.ModelViewSet):
 
         if hub_id:
             queryset = queryset.filter(employee__hub_id=hub_id)
-        if employee_id:
+        if employee_id and is_admin_or_hr(self.request.user):
             queryset = queryset.filter(employee_id=employee_id)
         if date:
             queryset = queryset.filter(date=date)
@@ -1775,6 +1865,9 @@ class ManualAttendanceViewSet(viewsets.ModelViewSet):
         ).select_related('employee', 'employee__hub').order_by('-date', '-clock_in_time')
 
         queryset = apply_hr_hub_filter(queryset, self.request.user, hub_field='employee__hub')
+        # Strict RBAC: regular Employees can only see their own attendance records.
+        if is_regular_employee(self.request.user):
+            queryset = queryset.filter(employee__user=self.request.user)
         hub_id = self.request.query_params.get('hub_id')
         employee_id = self.request.query_params.get('employee_id')
         date = self.request.query_params.get('date')
@@ -1783,7 +1876,7 @@ class ManualAttendanceViewSet(viewsets.ModelViewSet):
 
         if hub_id:
             queryset = queryset.filter(employee__hub_id=hub_id)
-        if employee_id:
+        if employee_id and is_admin_or_hr(self.request.user):
             queryset = queryset.filter(employee_id=employee_id)
         if date:
             queryset = queryset.filter(date=date)
@@ -1796,6 +1889,8 @@ class ManualAttendanceViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['post'], url_path='bulk-import')
     def bulk_import(self, request):
         """High-speed bulk import for manual attendance records (Excel / CSV)."""
+        if not is_admin_or_hr(request.user):
+            raise PermissionDenied('Only Administrators or HR personnel can bulk-import attendance records.')
         payload = request.data
         records = payload.get('records', payload) if isinstance(payload, dict) else payload
         if not isinstance(records, list):
@@ -2092,6 +2187,8 @@ class LeaveRequestViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=['patch'])
     def approve(self, request, pk=None):
+        if not is_admin_or_hr(request.user):
+            raise PermissionDenied('Only Administrators or HR personnel can approve leave requests.')
         instance = self.get_object()
         instance.status = 'approved'
         # allow admin to include an optional note when approving
@@ -2111,6 +2208,8 @@ class LeaveRequestViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=['patch'])
     def reject(self, request, pk=None):
+        if not is_admin_or_hr(request.user):
+            raise PermissionDenied('Only Administrators or HR personnel can reject leave requests.')
         instance = self.get_object()
         instance.status = 'rejected'
         instance.notes = request.data.get('notes', instance.notes)
@@ -2129,7 +2228,9 @@ class LeaveRequestViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['delete'])
     def clear_all(self, request):
-        """Delete all records in the current queryset (filtered by permissions)"""
+        """Delete all records in the current queryset (Admin only)"""
+        if not is_admin_user(request.user):
+            raise PermissionDenied('Only Administrators can clear all leave requests.')
         queryset = self.get_queryset()
         count = queryset.count()
         queryset.delete()
@@ -2290,23 +2391,22 @@ class EditRequestViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=['patch'])
     def approve(self, request, pk=None):
+        if not is_admin_or_hr(request.user):
+            raise PermissionDenied('Only Administrators or HR personnel can approve leave requests.')
         instance = self.get_object()
         instance.status = 'approved'
         instance.reviewed_by = request.user
         instance.reviewed_at = timezone.now()
         instance.save()
         
-        # Mapping for camelCase to snake_case fields (from EmployeeCreateSerializer)
+        # Mapping for camelCase to snake_case fields (strictly whitelisted — blocks privilege escalation)
         FIELD_MAP = {
             'firstName': 'firstname', 'lastName': 'lastname', 'middleInitial': 'middle_initial',
             'placeOfBirth': 'place_of_birth', 'dateOfBirth': 'date_of_birth', 'maritalStatus': 'marital_status',
             'email': 'email_address', 'phone': 'phone_number',
             'region': 'region', 'province': 'province', 'cityMunicipality': 'city_municipality',
             'barangay': 'barangay', 'zipCode': 'zip_code',
-            'employmentType': 'employment_type',
-            'hireDate': 'hired_date', 'jtpCode': 'jtp_code', 'employeeId': 'employee_id',
             'emergencyContactName': 'emergency_contact_name', 'emergencyContactPhone': 'emergency_contact_phone',
-            'canEditInfo': 'can_edit_info', 'isActive': 'is_active',
         }
         
         try:
@@ -2354,8 +2454,10 @@ class EditRequestViewSet(viewsets.ModelViewSet):
                     if field in ('profile_image', 'document_upload', 'file_name'):
                         continue
                     
-                    # Map camelCase to snake_case if necessary
+                    # Map camelCase to snake_case and enforce strict whitelist
                     target_field = FIELD_MAP.get(field, field)
+                    if target_field not in ALLOWED_EDIT_REQUEST_FIELDS:
+                        continue
                     
                     if hasattr(instance.employee, target_field):
                         # Handle empty strings for dates/emails
@@ -2382,6 +2484,8 @@ class EditRequestViewSet(viewsets.ModelViewSet):
     
     @action(detail=True, methods=['patch'])
     def reject(self, request, pk=None):
+        if not is_admin_or_hr(request.user):
+            raise PermissionDenied('Only Administrators or HR personnel can reject edit requests.')
         instance = self.get_object()
         notes = request.data.get('notes', '')
         instance.status = 'rejected'
@@ -2402,7 +2506,9 @@ class EditRequestViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['delete'])
     def clear_all(self, request):
-        """Delete all records in the current queryset (filtered by permissions)"""
+        """Delete all records in the current queryset (Admin only)"""
+        if not is_admin_user(request.user):
+            raise PermissionDenied('Only Administrators can clear all edit requests.')
         queryset = self.get_queryset()
         count = queryset.count()
         queryset.delete()
@@ -2529,6 +2635,10 @@ class PayrollViewSet(viewsets.ModelViewSet):
             Prefetch('employee__saved_images', queryset=SavedImage.objects.only('id', 'image_type', 'employee_id', 'description'))
         ).order_by('-period_end')
         queryset = apply_hr_hub_filter(queryset, self.request.user, hub_field='employee__hub')
+
+        # Strict RBAC: regular Employees can only see their own payroll records.
+        if is_regular_employee(self.request.user):
+            return queryset.filter(employee__user=self.request.user)
 
         if getattr(self, 'action', None) != 'list':
             return queryset
@@ -2964,6 +3074,9 @@ class PayrollSummaryView(APIView):
         except Employee.DoesNotExist:
             return Response({'detail': 'Employee not found'}, status=404)
 
+        if is_regular_employee(request.user) and emp.user_id != request.user.id:
+            raise PermissionDenied('You can only compute payroll summaries for your own account.')
+
         try:
             from datetime import date
             start = date.fromisoformat(period_start)
@@ -3059,6 +3172,8 @@ class LiveLocationViewSet(viewsets.ModelViewSet):
             .select_related('employee', 'employee__hub', 'employee__user')
             .order_by('-timestamp')
         )
+        if is_regular_employee(self.request.user):
+            return qs.filter(employee__user=self.request.user)
         return apply_hr_hub_filter(qs, self.request.user, hub_field='employee__hub')
 
     def create(self, request, *args, **kwargs):
@@ -3190,12 +3305,13 @@ class LoginView(APIView):
                     'cooldown_minutes': 0
                 }
 
+            location_label = resolve_activity_location(employee, client_ip, allow_network=True)
             ActivityLog.objects.create(
                 user=user,
                 employee=employee,
                 role=role,
                 action='login',
-                details=f'{tracking_key} logged in successfully from {client_ip}',
+                details=f'{tracking_key} logged in successfully from {location_label}',
                 ip_address=client_ip
             )
 
@@ -3240,7 +3356,8 @@ class LoginView(APIView):
         if failed_count >= self.MAX_FAILED_ATTEMPTS:
             alert_type = 'multiple_attempts'
             severity = 'high'
-            message = f'Multiple failed login attempts detected for {tracking_key} ({failed_count} attempts from {client_ip})'
+            location_label = resolve_activity_location(employee, client_ip, allow_network=True)
+            message = f'Multiple failed login attempts detected for {tracking_key} ({failed_count} attempts from {location_label})'
         else:
             message = f'Failed login attempt for {tracking_key}'
 
@@ -3317,8 +3434,22 @@ class CurrentUserView(APIView):
         })
 
 class EmployeeStatsView(APIView):
+    permission_classes = [IsAdminOrHR]
+
     def get(self, request):
-        agg = Employee.objects.aggregate(
+        from django.core.cache import cache
+        managed_hub_ids = get_managed_hub_ids(request.user)
+        hub_key = 'all' if managed_hub_ids is None else ','.join(str(i) for i in sorted(managed_hub_ids))
+        cache_key = f'employee_stats_{hub_key}'
+        if request.query_params.get('refresh', '').lower() != 'true':
+            cached = cache.get(cache_key)
+            if cached is not None:
+                return Response(cached)
+
+        qs = Employee.objects.all()
+        if managed_hub_ids is not None:
+            qs = qs.filter(hub_id__in=managed_hub_ids)
+        agg = qs.aggregate(
             total=Count('id'),
             active=Count('id', filter=Q(status='Active')),
             resign=Count('id', filter=Q(status='Resign')),
@@ -3327,7 +3458,7 @@ class EmployeeStatsView(APIView):
             fullTime=Count('id', filter=Q(employment_type='Full-time')),
             ocw=Count('id', filter=Q(employment_type='OCW')),
         )
-        return Response({
+        payload = {
             'total': agg['total'] or 0,
             'active': agg['active'] or 0,
             'resign': agg['resign'] or 0,
@@ -3335,11 +3466,14 @@ class EmployeeStatsView(APIView):
             'blacklist': agg['blacklist'] or 0,
             'fullTime': agg['fullTime'] or 0,
             'ocw': agg['ocw'] or 0,
-        })
+        }
+        cache.set(cache_key, payload, timeout=60)
+        return Response(payload)
 
 @api_view(['POST'])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAdminOrHR])
 def toggle_account_status(request):
+    _require_hr_permission(request, 'can_edit_employee_info', 'You do not have permission to toggle account status.')
     user_id = request.data.get('user_id')
     if not user_id:
         return Response({"error": "user_id required"}, status=status.HTTP_400_BAD_REQUEST)
@@ -3352,11 +3486,14 @@ def toggle_account_status(request):
         return Response({"error": "Invalid user_id format. Must be an integer."}, status=status.HTTP_400_BAD_REQUEST)
     
     try:
-        employee = Employee.objects.get(id=user_id)
+        employee = Employee.objects.select_related('user').get(id=user_id)
         user = employee.user
         
         if not user:
             return Response({"error": "User profile not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        if not is_admin_user(request.user) and (user.is_superuser or (employee.role or '').lower() == 'admin'):
+            return Response({"error": "You cannot modify an Administrator account."}, status=status.HTTP_403_FORBIDDEN)
 
         user.is_active = not user.is_active
         user.save()
@@ -3417,6 +3554,7 @@ def login(request):
     })
 
 @api_view(['POST'])
+@permission_classes([IsAdminOrHR])
 def approve_edit_request(request):
     request_id = request.data.get('request_id')
     if not request_id:
@@ -3432,7 +3570,7 @@ def approve_edit_request(request):
         
         requested_data = edit_request.requested_data or {}
         for field, value in requested_data.items():
-            if hasattr(employee, field):
+            if field in ALLOWED_EDIT_REQUEST_FIELDS and hasattr(employee, field):
                 setattr(employee, field, value)
         employee.save()
         return Response({"message": "Employee information updated successfully."})
@@ -3442,10 +3580,19 @@ def approve_edit_request(request):
 
 # CSV Download for Payroll
 @api_view(['GET'])
+@permission_classes([IsAdminOrHR])
 def download_hub_payroll_csv(request):
     hub_id = request.GET.get('hub_id') or request.query_params.get('hub_id')
     if not hub_id:
         return Response({"error": "hub_id required"}, status=400)
+
+    managed_hub_ids = get_managed_hub_ids(request.user)
+    if managed_hub_ids is not None:
+        try:
+            if int(hub_id) not in managed_hub_ids:
+                return Response({"error": "You do not have access to this hub's payroll."}, status=status.HTTP_403_FORBIDDEN)
+        except (ValueError, TypeError):
+            return Response({"error": "Invalid hub_id."}, status=status.HTTP_400_BAD_REQUEST)
     
     period_start = request.GET.get('period_start') or request.query_params.get('period_start')
     period_end = request.GET.get('period_end') or request.query_params.get('period_end')
@@ -3512,14 +3659,14 @@ def download_hub_payroll_csv(request):
 # ===================== ACTIVITY LOG VIEWSET =====================
 
 class ActivityLogViewSet(viewsets.ModelViewSet):
-    """ViewSet for activity logs"""
+    """ViewSet for activity logs (Admin / HR only; regular Employees denied)."""
     queryset = ActivityLog.objects.all()
     serializer_class = ActivityLogSerializer
-    permission_classes = [IsAuthenticated]
-    pagination_class = LargeResultsSetPagination  # paginate — prevents returning thousands of rows
+    permission_classes = [IsAdminOrHR]
+    pagination_class = LargeResultsSetPagination  # paginate — 10 rows per page by default
     
     def get_queryset(self):
-        queryset = ActivityLog.objects.all().select_related('employee', 'user').order_by('-created_at')
+        queryset = ActivityLog.objects.all().select_related('employee', 'employee__hub', 'user').order_by('-created_at')
         # Apply HR hub filter so HR only sees logs for their managed hubs' employees
         queryset = apply_hr_hub_filter(queryset, self.request.user, hub_field='employee__hub')
         
@@ -3563,9 +3710,16 @@ class ActivityLogViewSet(viewsets.ModelViewSet):
         """Auto-log activity on creation"""
         serializer.save()
 
+    def destroy(self, request, *args, **kwargs):
+        if not is_admin_user(request.user):
+            raise PermissionDenied('Only Administrators can delete activity logs.')
+        return super().destroy(request, *args, **kwargs)
+
     @action(detail=False, methods=['delete'])
     def clear_all(self, request):
-        """Delete all logs visible to the user"""
+        """Delete all logs visible to the user (Admin only)"""
+        if not is_admin_user(request.user):
+            raise PermissionDenied('Only Administrators can clear activity logs.')
         queryset = self.get_queryset()
         count = queryset.count()
         queryset.delete()
@@ -3583,11 +3737,11 @@ class ActivityLogViewSet(viewsets.ModelViewSet):
 # ===================== SECURITY ALERT VIEWSET =====================
 
 class SecurityAlertViewSet(viewsets.ModelViewSet):
-    """ViewSet for security alerts"""
+    """ViewSet for security alerts (Admin / HR only; IP addresses stripped from API responses)."""
     queryset = SecurityAlert.objects.all()
     serializer_class = SecurityAlertSerializer
-    permission_classes = [IsAuthenticated]
-    pagination_class = LargeResultsSetPagination  # paginate — prevents returning thousands of rows
+    permission_classes = [IsAdminOrHR]
+    pagination_class = LargeResultsSetPagination  # paginate — 10 rows per page by default
     
     def get_queryset(self):
         queryset = SecurityAlert.objects.all().select_related('employee', 'resolved_by').order_by('-created_at')
@@ -3652,9 +3806,16 @@ class SecurityAlertViewSet(viewsets.ModelViewSet):
         serializer = self.get_serializer(instance)
         return Response(serializer.data)
 
+    def destroy(self, request, *args, **kwargs):
+        if not is_admin_user(request.user):
+            raise PermissionDenied('Only Administrators can delete security alerts.')
+        return super().destroy(request, *args, **kwargs)
+
     @action(detail=False, methods=['delete'])
     def clear_all(self, request):
-        """Delete all alerts visible to the user"""
+        """Delete all alerts visible to the user (Admin only)"""
+        if not is_admin_user(request.user):
+            raise PermissionDenied('Only Administrators can clear security alerts.')
         queryset = self.get_queryset()
         count = queryset.count()
         queryset.delete()
@@ -3790,7 +3951,12 @@ def reset_password(request, employee_id):
             except HRPermission.DoesNotExist:
                 return Response({"error": "HR permissions not configured."}, status=status.HTTP_403_FORBIDDEN)
         
-        employee = Employee.objects.get(id=employee_id)
+        employee = Employee.objects.select_related('user').get(id=employee_id)
+        if not is_admin_user(request.user) and (
+            (employee.role or '').lower() == 'admin'
+            or (employee.user and employee.user.is_superuser)
+        ):
+            return Response({"error": "HR users cannot reset Administrator passwords."}, status=status.HTTP_403_FORBIDDEN)
         user = employee.user
         if not user:
             # Self-healing: Dynamically create Django User account if it doesn't exist
@@ -3978,7 +4144,7 @@ class DashboardAnalyticsView(APIView):
     """Single endpoint returning all analytics data for the admin dashboard.
     Optimized to use database-level aggregations instead of loop queries.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAdminOrHR]
 
     def get(self, request):
         from collections import defaultdict
@@ -4426,7 +4592,7 @@ class TopEmployeesByHubView(APIView):
     """Return top 10 employees ranked by attendance rate for a specific hub.
     Optimized to aggregate attendance in a single query.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAdminOrHR]
 
     def get(self, request):
         from collections import defaultdict
@@ -4595,7 +4761,7 @@ class AttritionPredictionView(APIView):
     feature importance, formula references, and the active employee roster (unpredicted
     until individual Predict requests are triggered).
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAdminOrHR]
 
     def get(self, request):
         from django.core.cache import cache
@@ -4620,7 +4786,7 @@ class SingleEmployeeAttritionPredictView(APIView):
     Predicts resignation risk ONLY for the requested active employee using
     Linear Regression and Random Forest.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAdminOrHR]
 
     def _handle(self, employee_id_raw):
         from .ml.attrition_model import predict_employee_attrition
@@ -4658,7 +4824,7 @@ class LeaveDemandPredictionView(APIView):
     Returns multi-factor future leave demand forecast with 95% confidence intervals,
     by-hub and by-role breakdowns.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAdminOrHR]
 
     def get(self, request):
         from django.core.cache import cache
@@ -4683,7 +4849,7 @@ class WorkforceStaffingRiskView(APIView):
     Synthesizes Hub-level ML Turnover + Leave Demand into Quantitative
     Available Workforce and Staffing Gaps by Hub.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAdminOrHR]
 
     def get(self, request):
         from django.core.cache import cache
@@ -4708,7 +4874,7 @@ class PredictionsOverviewView(APIView):
     Unified endpoint returning trained Linear Regression & Random Forest models,
     unpredicted employee roster, leave demand forecast, and hub staffing coverage.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAdminOrHR]
 
     def get(self, request):
         from django.core.cache import cache

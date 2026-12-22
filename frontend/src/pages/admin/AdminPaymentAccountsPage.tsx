@@ -12,6 +12,7 @@ import {
   useGetEmployees,
 } from '@/hooks/useQueries';
 import { normalizeApiResponse } from '@/utils/apiResponseHandler';
+import { detectPaymentProviderFromQR } from '@/utils/qrDetector';
 import { CreditCard, Plus, Trash2, Edit2, Eye, X, Upload, QrCode, Search } from 'lucide-react';
 import { Sidebar } from '@/components/Sidebar';
 import AdminMobileProfile from '@/components/AdminMobileProfile';
@@ -55,7 +56,7 @@ const EMPTY_FORM: FormState = {
   employee: '',
   account_name: '',
   account_number: '',
-  account_type: 'GCash',
+  account_type: '',
   bank_name: '',
   qr_code: null,
   qr_preview: null,
@@ -70,6 +71,8 @@ export const AdminPaymentAccountsPage = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [typeFilter, setTypeFilter] = useState<string>('All');
   const [searchTerm, setSearchTerm] = useState('');
+  const [currentPage, setCurrentPage] = useState(1);
+  const itemsPerPage = 10;
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
@@ -106,11 +109,12 @@ export const AdminPaymentAccountsPage = () => {
 
   const openEdit = (acc: PaymentAccount) => {
     setEditingId(acc.id);
+    const hasQr = Boolean(acc.qr_code_url);
     setForm({
       employee: String(acc.employee || ''),
       account_name: acc.account_name || '',
       account_number: acc.account_number || '',
-      account_type: acc.account_type || 'GCash',
+      account_type: hasQr ? (acc.account_type || '') : '',
       bank_name: acc.bank_name || '',
       qr_code: null,
       qr_preview: acc.qr_code_url || null,
@@ -118,25 +122,37 @@ export const AdminPaymentAccountsPage = () => {
     setShowForm(true);
   };
 
-  const handleQrChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleQrChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) setForm((f) => ({ ...f, qr_code: file, qr_preview: URL.createObjectURL(file) }));
+    if (!file) return;
+    setForm((f) => ({ ...f, qr_code: file, qr_preview: URL.createObjectURL(file) }));
+    const detected = await detectPaymentProviderFromQR(file);
+    if (detected.detected && detected.accountType) {
+      setForm((f) => ({
+        ...f,
+        account_type: detected.accountType,
+        bank_name: detected.bankName || f.bank_name,
+        account_name: f.account_name || detected.accountName || '',
+      }));
+    }
   };
 
   const buildFormData = () => {
+    const hasQr = Boolean(form.qr_code || form.qr_preview);
     const fd = new FormData();
     if (form.employee) fd.append('employee', form.employee);
     fd.append('account_name', form.account_name);
     fd.append('account_number', form.account_number);
-    fd.append('account_type', form.account_type);
-    fd.append('bank_name', form.bank_name);
+    fd.append('account_type', hasQr ? form.account_type : '');
+    fd.append('bank_name', hasQr ? form.bank_name : '');
     if (form.qr_code) fd.append('qr_code', form.qr_code);
     return fd;
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.account_number.trim()) { error('Account number is required'); return; }
+    const hasQr = Boolean(form.qr_code || form.qr_preview);
+    if (!hasQr && !form.account_number.trim()) { error('Upload a QR code or enter an account number'); return; }
     try {
       if (editingId) {
         await updateMutation.mutateAsync({ id: editingId, formData: buildFormData() });
@@ -282,7 +298,10 @@ export const AdminPaymentAccountsPage = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
-                    {accounts.map((acc) => (
+                    {accounts.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage).map((acc) => {
+                      const hasQr = Boolean(acc.qr_code_url);
+                      const showType = hasQr && Boolean(acc.account_type);
+                      return (
                       <tr key={acc.id} className="hover:bg-gray-50/80 dark:hover:bg-gray-800/50 transition-colors">
                         <td className="px-5 py-4 text-sm font-semibold text-gray-900 dark:text-white">
                           {acc.employee_name || acc.account_name || 'N/A'}
@@ -292,28 +311,32 @@ export const AdminPaymentAccountsPage = () => {
                         </td>
                         <td className="px-5 py-4 text-sm font-mono text-gray-800 dark:text-gray-200 font-semibold">
                           {acc.account_number || '—'}
-                          {acc.bank_name && (
+                          {showType && acc.bank_name && acc.bank_name !== acc.account_type && (
                             <span className="block text-xs font-sans text-gray-400 font-normal">{acc.bank_name}</span>
                           )}
                         </td>
                         <td className="px-5 py-4">
-                          <div className="flex items-center gap-2">
-                            {acc.account_type === 'GCash' && (
-                              <img src={gcashLogo} alt="GCash" className="w-5 h-5 object-contain" />
-                            )}
-                            {acc.account_type === 'Maya' && (
-                              <img src={mayaLogo} alt="Maya" className="w-5 h-5 object-contain rounded bg-black" />
-                            )}
-                            {acc.account_type === 'Bank Card' && (
-                              <span className="text-sm">🏦</span>
-                            )}
-                            {acc.account_type === 'Credit Card/Debit Card' && (
-                              <CreditCard size={15} className="text-slate-500" />
-                            )}
-                            <Badge variant={getTypeBadge(acc.account_type)} className="text-xs whitespace-nowrap font-bold">
-                              {acc.account_type}
-                            </Badge>
-                          </div>
+                          {showType ? (
+                            <div className="flex items-center gap-2">
+                              {acc.account_type === 'GCash' && (
+                                <img src={gcashLogo} alt="GCash" className="w-5 h-5 object-contain" />
+                              )}
+                              {acc.account_type === 'Maya' && (
+                                <img src={mayaLogo} alt="Maya" className="w-5 h-5 object-contain rounded bg-black" />
+                              )}
+                              {acc.account_type === 'Bank Card' && (
+                                <span className="text-sm">🏦</span>
+                              )}
+                              {acc.account_type === 'Credit Card/Debit Card' && (
+                                <CreditCard size={15} className="text-slate-500" />
+                              )}
+                              <Badge variant={getTypeBadge(acc.account_type)} className="text-xs whitespace-nowrap font-bold">
+                                {acc.account_type}
+                              </Badge>
+                            </div>
+                          ) : (
+                            <span className="text-xs text-gray-400 italic">—</span>
+                          )}
                         </td>
                         <td className="px-5 py-4 text-center">
                           {acc.qr_code_url ? (
@@ -349,9 +372,38 @@ export const AdminPaymentAccountsPage = () => {
                           </div>
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
+                {accounts.length > itemsPerPage && (
+                  <div className="flex items-center justify-between px-5 py-3 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/40">
+                    <span className="text-xs text-gray-600 dark:text-gray-400">
+                      Showing {(currentPage - 1) * itemsPerPage + 1} to {Math.min(currentPage * itemsPerPage, accounts.length)} of {accounts.length}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={currentPage <= 1}
+                        onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                        className="px-3 py-1.5 rounded-lg bg-gray-200 dark:bg-gray-700 text-xs font-semibold disabled:opacity-50"
+                      >
+                        Previous
+                      </button>
+                      <span className="text-xs font-semibold text-gray-600 dark:text-gray-300">
+                        Page {currentPage} of {Math.max(1, Math.ceil(accounts.length / itemsPerPage))}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={currentPage >= Math.ceil(accounts.length / itemsPerPage)}
+                        onClick={() => setCurrentPage((p) => Math.min(Math.ceil(accounts.length / itemsPerPage), p + 1))}
+                        className="px-3 py-1.5 rounded-lg bg-gray-200 dark:bg-gray-700 text-xs font-semibold disabled:opacity-50"
+                      >
+                        Next
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </Card>
@@ -359,7 +411,15 @@ export const AdminPaymentAccountsPage = () => {
       </div>
 
       {showForm && (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setShowForm(false);
+              setForm(EMPTY_FORM);
+            }
+          }}
+        >
           <div className="bg-white dark:bg-gray-900 rounded-xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200 dark:border-gray-700">
               <h2 className="text-lg font-bold text-gray-900 dark:text-white flex items-center gap-2">
@@ -379,13 +439,16 @@ export const AdminPaymentAccountsPage = () => {
                   ))}
                 </select>
               </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Account Type *</label>
-                <select value={form.account_type} onChange={(e) => setForm((f) => ({ ...f, account_type: e.target.value }))} required
-                  className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-sm text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500">
-                  {ACCOUNT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
-                </select>
-              </div>
+              {(form.qr_code || form.qr_preview) && (
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Detected Account Type</label>
+                  <select value={form.account_type} onChange={(e) => setForm((f) => ({ ...f, account_type: e.target.value }))}
+                    className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-sm text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+                    <option value="">Select type…</option>
+                    {ACCOUNT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+                  </select>
+                </div>
+              )}
               <div>
                 <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Account Name</label>
                 <input type="text" value={form.account_name} onChange={(e) => setForm((f) => ({ ...f, account_name: e.target.value }))}

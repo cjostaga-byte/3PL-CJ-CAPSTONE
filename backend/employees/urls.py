@@ -25,6 +25,7 @@ urlpatterns = [
     path('logout/', views.logout_view, name='logout'),
     path('current-user/', views.CurrentUserView.as_view(), name='current_user'),
     path('stats/', views.EmployeeStatsView.as_view(), name='stats'),
+    path('awol/', views.AwolEmployeesView.as_view(), name='awol_employees'),
     path('dashboard-analytics/', views.DashboardAnalyticsView.as_view(), name='dashboard_analytics'),
     path('top-employees-by-hub/', views.TopEmployeesByHubView.as_view(), name='top_employees_by_hub'),
     path('employees/online/', views.online_employees, name='employees_online'),

@@ -234,7 +234,7 @@ REST_FRAMEWORK = {
         'rest_framework.authentication.BasicAuthentication',
     ],
     'DEFAULT_PERMISSION_CLASSES': [
-        'rest_framework.permissions.AllowAny',
+        'rest_framework.permissions.IsAuthenticated',
     ],
     'DEFAULT_RENDERER_CLASSES': (
         [
@@ -244,11 +244,31 @@ REST_FRAMEWORK = {
         if DEBUG
         else ['rest_framework.renderers.JSONRenderer']
     ),
-    # Global pagination — large datasets (activity logs, security alerts, attendance)
-    # return paginated responses. ViewSets can set pagination_class=None to opt-out.
+    # Global pagination — maximum of 10 records per page by default across endpoints.
+    # ViewSets can explicitly override pagination_class if needed.
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
-    'PAGE_SIZE': 50,
+    'PAGE_SIZE': 10,
 }
+
+# Caching configuration — uses Redis when REDIS_URL is configured, otherwise in-memory cache.
+_REDIS_URL = os.environ.get('REDIS_URL', '').strip()
+if _REDIS_URL:
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+            'LOCATION': _REDIS_URL,
+            'TIMEOUT': 300,
+        }
+    }
+else:
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+            'LOCATION': 'pl-business-solutions-cache',
+            'TIMEOUT': 300,
+            'OPTIONS': {'MAX_ENTRIES': 2000},
+        }
+    }
 
 # Simple JWT settings — increase access token lifetime to 30 minutes to reduce
 # unexpected short logouts from the frontend.

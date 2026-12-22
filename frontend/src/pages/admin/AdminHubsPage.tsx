@@ -885,8 +885,8 @@ export const AdminHubsPage = () => {
   const [currentPage, setCurrentPage] = useState(1);
   const [hubsCurrentPage, setHubsCurrentPage] = useState(1);
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const itemsPerPage = 8;
-  const hubsPerPage = 12;
+  const itemsPerPage = 10;
+  const hubsPerPage = 10;
   
 
   // Keep Leaflet map in sync when container is resized (fixes blank spaces)

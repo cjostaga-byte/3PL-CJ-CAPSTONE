@@ -165,7 +165,14 @@ function ApplicationDetailModal({
     app.position?.toLowerCase().includes('rider') || app.position?.toLowerCase().includes('driver');
 
   return (
-    <div className="fixed inset-0 z-[9999] flex items-start justify-center pt-10 px-2 pb-4 bg-black/50 backdrop-blur-sm overflow-y-auto">
+    <div
+      className="fixed inset-0 z-[9999] flex items-start justify-center pt-10 px-2 pb-4 bg-black/50 backdrop-blur-sm overflow-y-auto"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
+    >
       <div className="relative bg-white dark:bg-gray-900 rounded-2xl shadow-2xl w-full max-w-3xl border border-gray-200 dark:border-gray-700">
         {/* Header */}
         <div className="sticky top-0 z-10 bg-white dark:bg-gray-900 flex items-center justify-between px-6 pt-5 pb-4 border-b border-gray-100 dark:border-gray-700 rounded-t-2xl">
@@ -426,6 +433,7 @@ export const ApplicationRequestsPanel = () => {
       try {
         setLoading(true);
         const params = new URLSearchParams();
+        params.set('page_size', '10');
         if (statusFilter !== 'All') params.set('status', statusFilter);
         if (positionFilter !== 'All') params.set('position', positionFilter);
         if (searchQuery.trim()) params.set('search', searchQuery.trim());

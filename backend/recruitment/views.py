@@ -23,8 +23,10 @@ class IsAdminOrHRPermission(permissions.BasePermission):
         if request.user.is_staff or request.user.is_superuser:
             return True
         user_role = getattr(request.user, 'role', '')
-        if not user_role and hasattr(request.user, 'employee_profile'):
-            user_role = getattr(request.user.employee_profile, 'role', '')
+        if not user_role:
+            emp = getattr(request.user, 'employee', None) or getattr(request.user, 'employee_profile', None)
+            if emp:
+                user_role = getattr(emp, 'role', '')
         user_role_str = str(user_role).strip().lower()
         return 'admin' in user_role_str or 'hr' in user_role_str
 
@@ -158,7 +160,9 @@ class AdminApplicationsList(APIView):
             qs = qs.filter(status__iexact=status_q)
 
         paginator = PageNumberPagination()
-        paginator.page_size = 50
+        paginator.page_size = 10
+        paginator.page_size_query_param = 'page_size'
+        paginator.max_page_size = 50
         page = paginator.paginate_queryset(qs, request)
 
         serializer = ApplicationSerializer(page if page is not None else qs, many=True, context={'request': request})

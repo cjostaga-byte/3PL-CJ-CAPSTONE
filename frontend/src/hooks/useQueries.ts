@@ -342,9 +342,10 @@ export const useGetActivityLogs = (params?: Record<string, any>) => {
   return useQuery({
     queryKey: [QUERY_KEYS.ACTIVITY_LOGS, params],
     queryFn: () => activityLogAPI.getActivityLogs(params),
-    staleTime: 30 * 1000,
-    refetchInterval: 30 * 1000, // Reduced from 5s → 30s to prevent server overload
-    gcTime: 2 * 60 * 1000, // keep in memory for 2 mins after unmount
+    staleTime: 60 * 1000,
+    refetchInterval: 60 * 1000, // 60s background refresh to reduce server load
+    gcTime: 5 * 60 * 1000,
+    placeholderData: (previousData: any) => previousData,
   });
 };
 
@@ -363,9 +364,10 @@ export const useGetSecurityAlerts = (params?: Record<string, any>) => {
   return useQuery({
     queryKey: [QUERY_KEYS.SECURITY_ALERTS, params],
     queryFn: () => securityAlertAPI.getSecurityAlerts(params),
-    staleTime: 30 * 1000,
-    refetchInterval: 30 * 1000, // Reduced from 5s → 30s to prevent server overload
-    gcTime: 2 * 60 * 1000, // keep in memory for 2 mins after unmount
+    staleTime: 60 * 1000,
+    refetchInterval: 60 * 1000, // 60s background refresh to reduce server load
+    gcTime: 5 * 60 * 1000,
+    placeholderData: (previousData: any) => previousData,
   });
 };
 
@@ -424,21 +426,22 @@ export const useGetDashboardAnalytics = (params?: Record<string, any>) => {
   return useQuery({
     queryKey: [QUERY_KEYS.DASHBOARD_ANALYTICS, params],
     queryFn: () => dashboardAPI.getAnalytics(params),
-    staleTime:  1000,
-    refetchInterval: 2 * 60 * 1000,
-    gcTime: 5 * 60 * 1000, // keep in memory for 5 mins after unmount
+    staleTime: 2 * 60 * 1000, // 2 minutes fresh — matches backend cache TTL
+    refetchInterval: 3 * 60 * 1000,
+    gcTime: 10 * 60 * 1000, // keep in memory for 10 mins after unmount
     placeholderData: (previousData: any) => previousData,
   });
 };
 
-// Online employees hook — fast refresh for real-time presence
+// Online employees hook — cached refresh for presence
 export const useGetOnlineEmployees = (params?: Record<string, any>) => {
   return useQuery({
     queryKey: [QUERY_KEYS.EMPLOYEES_ONLINE, params],
     queryFn: () => employeeAPI.getOnlineEmployees(params),
-    staleTime: 30 * 1000,   // was 15s — reduced polling frequency with large dataset
-    refetchInterval: 30 * 1000,
-    gcTime: 60 * 1000,
+    staleTime: 60 * 1000,
+    refetchInterval: 60 * 1000,
+    gcTime: 2 * 60 * 1000,
+    placeholderData: (previousData: any) => previousData,
   });
 };
 
@@ -521,7 +524,7 @@ export const useGetLiveLocations = () => {
     queryKey: QUERY_KEYS.LIVE_LOCATIONS,
     queryFn: () => liveLocationAPI.getAll(),
     refetchInterval: 30000, // auto-refresh every 30 seconds (was 10s — reduced to cut server load with 1000+ employees)
-    staleTime: 15000,
+    staleTime: 30000,
     gcTime: 60000, // keep cached for 60s after unmount
   });
 };

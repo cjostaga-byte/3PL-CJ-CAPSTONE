@@ -1406,13 +1406,16 @@ class CreateEmployeeSerializer(serializers.ModelSerializer):
 
 class ActivityLogSerializer(serializers.ModelSerializer):
     employee_name = serializers.SerializerMethodField()
+    username = serializers.SerializerMethodField()
+    location = serializers.SerializerMethodField()
+    details = serializers.SerializerMethodField()
     formatted_date = serializers.DateTimeField(source='created_at', read_only=True)
     
     class Meta:
         model = ActivityLog
         fields = [
-            'id', 'employee', 'employee_name', 'role', 'action', 
-            'details', 'ip_address', 'created_at', 'formatted_date'
+            'id', 'employee', 'employee_name', 'username', 'role', 'action',
+            'details', 'location', 'created_at', 'formatted_date'
         ]
     
     def get_employee_name(self, obj):
@@ -1420,7 +1423,26 @@ class ActivityLogSerializer(serializers.ModelSerializer):
             return f"{obj.employee.firstname} {obj.employee.lastname}"
         if obj.user:
             return obj.user.username
-        return "Unknown"
+        return "System"
+
+    def get_username(self, obj):
+        if obj.user and obj.user.username:
+            return obj.user.username
+        if obj.employee and obj.employee.user_id:
+            try:
+                return obj.employee.user.username
+            except Exception:
+                pass
+        return None
+
+    def get_location(self, obj):
+        from .permissions import resolve_activity_location
+        return resolve_activity_location(obj.employee, obj.ip_address, allow_network=False)
+
+    def get_details(self, obj):
+        from .permissions import replace_ips_with_location, resolve_activity_location
+        loc = resolve_activity_location(obj.employee, obj.ip_address, allow_network=False)
+        return replace_ips_with_location(obj.details, loc)
 
 
 # ===================== SECURITY ALERT SERIALIZER =====================
@@ -1428,6 +1450,8 @@ class ActivityLogSerializer(serializers.ModelSerializer):
 class SecurityAlertSerializer(serializers.ModelSerializer):
     employee_name = serializers.SerializerMethodField()
     formatted_date = serializers.DateTimeField(source='created_at', read_only=True)
+    message = serializers.SerializerMethodField()
+    details = serializers.SerializerMethodField()
     
     class Meta:
         model = SecurityAlert
@@ -1441,6 +1465,16 @@ class SecurityAlertSerializer(serializers.ModelSerializer):
         if obj.employee:
             return f"{obj.employee.firstname} {obj.employee.lastname}"
         return "Unknown"
+
+    def get_message(self, obj):
+        from .permissions import replace_ips_with_location, resolve_activity_location
+        ip = (obj.details or {}).get('ip_address') if isinstance(obj.details, dict) else None
+        loc = resolve_activity_location(obj.employee, ip, allow_network=False)
+        return replace_ips_with_location(obj.message, loc)
+
+    def get_details(self, obj):
+        from .permissions import strip_ip_from_alert_details
+        return strip_ip_from_alert_details(obj.details or {})
 
 
 # ===================== SAVED IMAGE SERIALIZER =====================

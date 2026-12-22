@@ -1101,6 +1101,7 @@ def backup_payroll_payslip(sender, instance, created, **kwargs):
 
 class PaymentAccount(models.Model):
     ACCOUNT_TYPE_CHOICES = [
+        ('', 'Unspecified'),
         ('Maya', 'Maya'),
         ('GCash', 'GCash'),
         ('Bank Card', 'Bank Card'),
@@ -1109,8 +1110,8 @@ class PaymentAccount(models.Model):
 
     employee = models.ForeignKey(Employee, on_delete=models.CASCADE, related_name='payment_accounts')
     account_name = models.CharField(max_length=150, blank=True, help_text="Account Holder Name")
-    account_number = models.CharField(max_length=100, help_text="Mobile number, Bank Account, or Card number")
-    account_type = models.CharField(max_length=50, choices=ACCOUNT_TYPE_CHOICES)
+    account_number = models.CharField(max_length=100, blank=True, default='', help_text="Mobile number, Bank Account, or Card number")
+    account_type = models.CharField(max_length=50, choices=ACCOUNT_TYPE_CHOICES, blank=True, default='')
     bank_name = models.CharField(max_length=100, blank=True, null=True, help_text="Bank/Provider Name (e.g. BDO, BPI, UnionBank)")
     qr_code = models.ImageField(upload_to='payment_qr_codes/', null=True, blank=True)
     is_active = models.BooleanField(default=True)

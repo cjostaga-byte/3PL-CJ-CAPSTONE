@@ -205,22 +205,24 @@ export const LoginScreen = () => {
           {/* FLOATING */}
           <motion.div
             animate={{
-              y: [0, -20, 0],
+              y: [0, -16, 0],
             }}
             transition={{
-              duration: 7,
+              duration: 3.5,
               repeat: Infinity,
+              ease: 'easeInOut',
             }}
             className="absolute right-16 top-10 h-16 w-16 rounded-full bg-white/10 blur-sm"
           />
 
           <motion.div
             animate={{
-              y: [0, 20, 0],
+              y: [0, 16, 0],
             }}
             transition={{
-              duration: 8,
+              duration: 4,
               repeat: Infinity,
+              ease: 'easeInOut',
             }}
             className="absolute left-16 bottom-16 h-28 w-28 rounded-full bg-white/10 blur-xl"
           />
@@ -349,14 +351,15 @@ export const LoginScreen = () => {
           <motion.div
             initial={{
               opacity: 0,
-              x: -40,
+              x: -24,
             }}
             animate={{
               opacity: 1,
               x: 0,
             }}
             transition={{
-              duration: 0.8,
+              duration: 0.3,
+              ease: 'easeOut',
             }}
             className="hidden justify-center lg:flex"
           >
@@ -371,14 +374,15 @@ export const LoginScreen = () => {
           <motion.div
             initial={{
               opacity: 0,
-              x: 40,
+              x: 24,
             }}
             animate={{
               opacity: 1,
               x: 0,
             }}
             transition={{
-              duration: 0.9,
+              duration: 0.32,
+              ease: 'easeOut',
             }}
             className="mx-auto w-full max-w-[440px]"
           >
@@ -387,13 +391,14 @@ export const LoginScreen = () => {
               <div className="hidden rounded-[38px] bg-transparent lg:block">
                 <motion.div
                   animate={{
-                    y: [0, -10, 0],
+                    y: [0, -8, 0],
                   }}
                   transition={{
-                    duration: 4,
+                    duration: 2.2,
                     repeat: Infinity,
+                    ease: 'easeInOut',
                   }}
-                  className="mx-auto flex h-20 w-20 items-center justify-center rounded-full border border-white/20 bg-white/10 backdrop-blur-md"
+                  className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-white/15 backdrop-blur-md"
                 >
                   <Lock
                     size={34}
@@ -430,9 +435,9 @@ export const LoginScreen = () => {
                     </label>
 
                     <div className="group relative">
-                      <div className="absolute inset-0 rounded-2xl bg-white/20 opacity-0 blur-xl transition-all duration-500 group-focus-within:opacity-100" />
+                      <div className="absolute inset-0 rounded-2xl bg-white/20 opacity-0 blur-xl transition-all duration-200 group-focus-within:opacity-100" />
 
-                      <div className="relative flex h-[74px] items-center rounded-2xl border border-white/20 bg-white/10 px-5 backdrop-blur-md">
+                      <div className="relative flex h-[74px] items-center rounded-2xl border-0 bg-white/15 px-5 backdrop-blur-md transition-colors duration-200 group-focus-within:bg-white/20">
                         <User
                           size={23}
                           className="mr-4 text-white"
@@ -448,7 +453,7 @@ export const LoginScreen = () => {
                           }
                           placeholder="Enter your username"
                           autoComplete="username"
-                          className="h-full w-full bg-transparent text-lg text-white placeholder:text-red-100 outline-none"
+                          className="h-full w-full border-0 bg-transparent text-lg text-white placeholder:text-red-100 outline-none ring-0 focus:border-0 focus:outline-none focus:ring-0"
                         />
                       </div>
                     </div>
@@ -461,9 +466,9 @@ export const LoginScreen = () => {
                     </label>
 
                     <div className="group relative">
-                      <div className="absolute inset-0 rounded-2xl bg-white/20 opacity-0 blur-xl transition-all duration-500 group-focus-within:opacity-100" />
+                      <div className="absolute inset-0 rounded-2xl bg-white/20 opacity-0 blur-xl transition-all duration-200 group-focus-within:opacity-100" />
 
-                      <div className="relative flex h-[74px] items-center rounded-2xl border border-white/20 bg-white/10 px-5 backdrop-blur-md">
+                      <div className="relative flex h-[74px] items-center rounded-2xl border-0 bg-white/15 px-5 backdrop-blur-md transition-colors duration-200 group-focus-within:bg-white/20">
                         <Lock
                           size={23}
                           className="mr-4 text-white"
@@ -475,7 +480,7 @@ export const LoginScreen = () => {
                           onChange={(e) => setPassword(e.target.value)}
                           placeholder="Enter your password"
                           autoComplete="current-password"
-                          className="h-full w-full bg-transparent text-lg text-white placeholder:text-red-100 outline-none"
+                          className="h-full w-full border-0 bg-transparent text-lg text-white placeholder:text-red-100 outline-none ring-0 focus:border-0 focus:outline-none focus:ring-0"
                         />
                       </div>
                     </div>
@@ -508,7 +513,7 @@ export const LoginScreen = () => {
                     }}
                     type="submit"
                     disabled={isLoading}
-                    className={`group relative mt-2 flex h-[64px] w-full items-center justify-center overflow-hidden rounded-full text-lg font-bold shadow-[0_12px_35px_rgba(255,255,255,0.25)] transition-all duration-300 ${
+                    className={`group relative mt-2 flex h-[64px] w-full items-center justify-center overflow-hidden rounded-full text-lg font-bold shadow-[0_12px_35px_rgba(255,255,255,0.25)] transition-all duration-150 ${
                       isLoading
                         ? 'bg-white/80 text-red-400'
                         : 'bg-white text-red-600'
@@ -533,7 +538,7 @@ export const LoginScreen = () => {
 
                         <ArrowRight
                           size={28}
-                          className="transition-all duration-300 group-hover:translate-x-2"
+                          className="transition-all duration-150 group-hover:translate-x-2"
                         />
                       </>
                     )}
@@ -547,13 +552,14 @@ export const LoginScreen = () => {
                 {/* LOCK */}
                 <motion.div
                   animate={{
-                    y: [0, -8, 0],
+                    y: [0, -6, 0],
                   }}
                   transition={{
-                    duration: 4,
+                    duration: 2.2,
                     repeat: Infinity,
+                    ease: 'easeInOut',
                   }}
-                  className="mx-auto flex h-[62px] w-[62px] items-center justify-center rounded-full border border-white/20 bg-white/20 backdrop-blur-xl"
+                  className="mx-auto flex h-[62px] w-[62px] items-center justify-center rounded-full bg-white/20 backdrop-blur-xl"
                 >
                   <Lock
                     size={22}
@@ -611,7 +617,7 @@ export const LoginScreen = () => {
                           }
                           placeholder="Enter your username"
                           autoComplete="username"
-                          className="h-full w-full bg-white px-4 text-[14px] font-medium text-[#222] placeholder:text-gray-400 outline-none"
+                          className="h-full w-full border-0 bg-white px-4 text-[14px] font-medium text-[#222] placeholder:text-gray-400 outline-none ring-0 focus:border-0 focus:outline-none focus:ring-0"
                         />
                       </div>
                     </div>
@@ -646,7 +652,7 @@ export const LoginScreen = () => {
                           }
                           placeholder="Enter your password"
                           autoComplete="current-password"
-                          className="h-full w-full bg-white px-4 text-[14px] font-medium text-[#222] placeholder:text-gray-400 outline-none"
+                          className="h-full w-full border-0 bg-white px-4 text-[14px] font-medium text-[#222] placeholder:text-gray-400 outline-none ring-0 focus:border-0 focus:outline-none focus:ring-0"
                         />
 
                         <button
@@ -675,7 +681,7 @@ export const LoginScreen = () => {
                     }}
                     type="submit"
                     disabled={isLoading}
-                    className={`group mt-1 flex h-[56px] w-full items-center justify-center rounded-full text-[20px] font-black shadow-[0_14px_40px_rgba(255,255,255,0.25)] transition-all duration-300 ${
+                    className={`group mt-1 flex h-[56px] w-full items-center justify-center rounded-full text-[20px] font-black shadow-[0_14px_40px_rgba(255,255,255,0.25)] transition-all duration-150 ${
                       isLoading
                         ? 'bg-white/80 text-red-400'
                         : 'bg-white text-red-600'

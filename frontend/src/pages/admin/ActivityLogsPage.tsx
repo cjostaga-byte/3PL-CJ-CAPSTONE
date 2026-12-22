@@ -1,7 +1,7 @@
 import { useState, useMemo } from 'react';
 import { Card, Badge, EmptyState } from '@/components/common';
 import { SkeletonTable } from '@/components/Skeleton';
-import { Activity, Filter, Search, Clock, User, FileText } from 'lucide-react';
+import { Activity, Filter, Search, Clock, User, FileText, MapPin } from 'lucide-react';
 import { useGetActivityLogs } from '@/hooks/useQueries';
 import { normalizeApiResponse } from '@/utils/apiResponseHandler';
 import { formatDistanceToNow } from 'date-fns';
@@ -13,17 +13,25 @@ export const ActivityLogsPage = () => {
   const [actionFilter, setActionFilter] = useState('');
   const [roleFilter, setRoleFilter] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 20;
+  const itemsPerPage = 10;
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const { data, isLoading } = useGetActivityLogs();
+  const queryParams = useMemo(() => {
+    const p: Record<string, any> = { page: currentPage, page_size: itemsPerPage };
+    if (actionFilter) p.action = actionFilter;
+    if (roleFilter) p.role = roleFilter;
+    return p;
+  }, [currentPage, actionFilter, roleFilter]);
+  const { data, isLoading } = useGetActivityLogs(queryParams);
   const activityLogs = normalizeApiResponse(data) || [];
+  const serverCount = typeof data?.count === 'number' ? data.count : null;
 
-  // Filter activities
+  // Filter activities (client-side search refinement on current page)
   const filteredLogs = useMemo(() => {
     return activityLogs.filter((log: any) => {
       const matchesSearch =
         !searchTerm ||
         log.details?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        log.employee_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
         log.user?.username?.toLowerCase().includes(searchTerm.toLowerCase()) ||
         log.employee?.full_name?.toLowerCase().includes(searchTerm.toLowerCase());
 
@@ -34,12 +42,10 @@ export const ActivityLogsPage = () => {
     });
   }, [activityLogs, searchTerm, actionFilter, roleFilter]);
 
-  // Pagination
-  const totalPages = Math.ceil(filteredLogs.length / itemsPerPage);
-  const paginatedLogs = useMemo(() => {
-    const startIdx = (currentPage - 1) * itemsPerPage;
-    return filteredLogs.slice(startIdx, startIdx + itemsPerPage);
-  }, [filteredLogs, currentPage]);
+  // Pagination (10 records per page)
+  const totalCount = serverCount ?? filteredLogs.length;
+  const totalPages = Math.max(1, Math.ceil(totalCount / itemsPerPage));
+  const paginatedLogs = serverCount !== null ? filteredLogs : filteredLogs.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
 
   const uniqueActions = useMemo(() => {
     const actions = new Set(activityLogs.map((log: any) => log.action));
@@ -233,7 +239,7 @@ export const ActivityLogsPage = () => {
                   <th className="px-6 py-4 text-left text-sm font-semibold">Role</th>
                   <th className="px-6 py-4 text-left text-sm font-semibold">Action</th>
                   <th className="px-6 py-4 text-left text-sm font-semibold">Details</th>
-                  <th className="px-6 py-4 text-left text-sm font-semibold">IP Address</th>
+                  <th className="px-6 py-4 text-left text-sm font-semibold">Location</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
@@ -255,7 +261,7 @@ export const ActivityLogsPage = () => {
                       </div>
                     </td>
                     <td className="px-6 py-4 text-sm font-medium text-gray-900 dark:text-white">
-                      {log.user?.username || 'System'}
+                      {log.employee_name || log.username || log.user?.username || 'System'}
                     </td>
                     <td className="px-6 py-4 text-sm">
                       <Badge
@@ -276,12 +282,15 @@ export const ActivityLogsPage = () => {
                       </Badge>
                     </td>
                     <td className="px-6 py-4 text-sm text-gray-700 dark:text-gray-300">
-                      <span title={log.details} className="truncate block max-w-xs">
+                      <span className="break-words whitespace-normal block max-w-xs">
                         {log.details}
                       </span>
                     </td>
                     <td className="px-6 py-4 text-sm text-gray-600 dark:text-gray-400">
-                      {log.ip_address || 'N/A'}
+                      <span className="inline-flex items-center gap-1.5 break-words">
+                        <MapPin size={14} className="text-red-500 shrink-0" />
+                        <span>{log.location || 'Unknown Location'}</span>
+                      </span>
                     </td>
                   </tr>
                 ))}
@@ -296,7 +305,7 @@ export const ActivityLogsPage = () => {
                 <div className="flex justify-between items-start gap-2">
                   <div className="flex flex-col gap-1 min-w-0">
                     <span className="text-xs font-bold text-gray-900 dark:text-white truncate">
-                      {log.user?.username || 'System'}
+                      {log.employee_name || log.username || log.user?.username || 'System'}
                     </span>
                     <Badge variant={log.role === 'Admin' ? 'error' : log.role === 'HR' ? 'warning' : 'success'} className="w-fit text-[10px]">
                       {log.role}
@@ -316,9 +325,12 @@ export const ActivityLogsPage = () => {
                   {log.details}
                 </div>
                 
-                <div className="flex justify-between items-center text-[10px] text-gray-500 border-t border-gray-50 dark:border-gray-700/50 pt-2 mt-1">
-                  <span>IP: {log.ip_address || 'N/A'}</span>
-                  <span>{formatDistanceToNow(new Date(log.created_at), { addSuffix: true })}</span>
+                <div className="flex justify-between items-center text-[10px] text-gray-500 border-t border-gray-50 dark:border-gray-700/50 pt-2 mt-1 gap-2">
+                  <span className="inline-flex items-center gap-1 min-w-0 truncate">
+                    <MapPin size={11} className="text-red-500 shrink-0" />
+                    <span className="truncate">{log.location || 'Unknown Location'}</span>
+                  </span>
+                  <span className="shrink-0">{formatDistanceToNow(new Date(log.created_at), { addSuffix: true })}</span>
                 </div>
               </div>
             ))}
@@ -328,8 +340,8 @@ export const ActivityLogsPage = () => {
           {totalPages > 1 && (
             <div className="bg-gray-50 dark:bg-gray-800/50 px-6 py-4 max-md:px-3 max-md:py-3 flex items-center justify-between border-t border-gray-200 dark:border-gray-700 max-md:flex-col max-md:gap-3 max-md:bg-transparent max-md:border-none">
               <span className="text-sm max-md:text-xs text-gray-600 dark:text-gray-400">
-                Showing {(currentPage - 1) * itemsPerPage + 1} to{' '}
-                {Math.min(currentPage * itemsPerPage, filteredLogs.length)} of {filteredLogs.length}
+                Showing {totalCount === 0 ? 0 : (currentPage - 1) * itemsPerPage + 1} to{' '}
+                {Math.min(currentPage * itemsPerPage, totalCount)} of {totalCount}
               </span>
               <div className="flex gap-2 max-md:w-full">
                 <button

@@ -453,3 +453,179 @@ class PredictiveModelsTests(TestCase):
         self.assertEqual(online_resp.status_code, 200)
         self.assertIn('count', online_resp.json())
         self.assertIn('employees', online_resp.json())
+
+
+class RBACSecurityAndPaginationTests(TestCase):
+    def setUp(self):
+        self.hub = Hub.objects.create(
+            name='RBAC Test Hub',
+            location='Lucena',
+            city='Lucena',
+            address='Test Addr',
+            latitude=13.93,
+            longitude=121.61,
+        )
+        self.admin_user = User.objects.create_superuser('secadmin', 'secadmin@example.com', 'AdminPass123!')
+        self.admin_emp = Employee.objects.create(
+            user=self.admin_user,
+            firstname='Sec',
+            lastname='Admin',
+            employee_id='SEC-ADMIN-1',
+            position='Admin',
+            role='Admin',
+            status='Active',
+            employment_type='Full-time',
+            hub=self.hub,
+            can_login=True,
+        )
+        self.reg_user = User.objects.create_user('regemp', 'regemp@example.com', 'EmpPass123!')
+        self.reg_emp = Employee.objects.create(
+            user=self.reg_user,
+            firstname='Regular',
+            lastname='Employee',
+            employee_id='SEC-EMP-1',
+            position='Rider',
+            role='Employee',
+            status='Active',
+            employment_type='Full-time',
+            hub=self.hub,
+            can_login=True,
+        )
+        self.other_user = User.objects.create_user('otheremp', 'otheremp@example.com', 'EmpPass123!')
+        self.other_emp = Employee.objects.create(
+            user=self.other_user,
+            firstname='Other',
+            lastname='Employee',
+            employee_id='SEC-EMP-2',
+            position='Sorter',
+            role='Employee',
+            status='AWOL',
+            employment_type='Full-time',
+            hub=self.hub,
+            can_login=True,
+        )
+
+    def test_groups_synced_from_employee_role(self):
+        self.assertTrue(self.admin_user.groups.filter(name='Super Admin').exists())
+        self.assertTrue(self.reg_user.groups.filter(name='Employee').exists())
+
+        # Changing group membership updates Employee.role
+        from django.contrib.auth.models import Group
+        hr_group, _ = Group.objects.get_or_create(name='HR')
+        self.reg_user.groups.set([hr_group])
+        self.reg_emp.refresh_from_db()
+        self.assertEqual(self.reg_emp.role, 'HR')
+
+    def test_regular_employee_blocked_from_admin_endpoints(self):
+        emp_client = APIClient()
+        emp_client.force_authenticate(user=self.reg_user)
+
+        for path in (
+            '/api/security-alerts/',
+            '/api/activity-logs/',
+            '/api/dashboard-analytics/',
+            '/api/top-employees-by-hub/',
+            '/api/stats/',
+            '/api/awol/',
+            '/api/predictions/overview/',
+        ):
+            resp = emp_client.get(path)
+            self.assertEqual(resp.status_code, 403, f'Expected 403 for {path}, got {resp.status_code}')
+
+        # Full employee list is denied (403); lite list is scoped strictly to self
+        self.assertEqual(emp_client.get('/api/employees/').status_code, 403)
+        self.assertEqual(emp_client.get(f'/api/employees/{self.other_emp.id}/').status_code, 403)
+        self.assertEqual(emp_client.get(f'/api/employees/{self.reg_emp.id}/').status_code, 200)
+
+        lite_resp = emp_client.get('/api/employees/?lite=true')
+        self.assertEqual(lite_resp.status_code, 200)
+        emp_list = lite_resp.json()
+        rows = emp_list['results'] if isinstance(emp_list, dict) and 'results' in emp_list else emp_list
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['id'], self.reg_emp.id)
+
+        # Cannot approve edit requests or toggle accounts
+        self.assertEqual(emp_client.post('/api/toggle-account/1/', {'user_id': self.other_emp.id}).status_code, 403)
+
+    def test_security_alert_strips_ip_addresses(self):
+        from employees.models import SecurityAlert
+        SecurityAlert.objects.create(
+            employee=self.reg_emp,
+            alert_type='failed_login',
+            severity='high',
+            message='Multiple failed login attempts',
+            details={'ip_address': '203.0.113.10', 'username': 'regemp', 'failed_attempts': 5},
+        )
+        admin_client = APIClient()
+        admin_client.force_authenticate(user=self.admin_user)
+        resp = admin_client.get('/api/security-alerts/')
+        self.assertEqual(resp.status_code, 200)
+        results = resp.json()['results']
+        self.assertEqual(len(results), 1)
+        self.assertNotIn('ip_address', results[0]['details'])
+        self.assertEqual(results[0]['details']['username'], 'regemp')
+        self.assertEqual(results[0]['details']['failed_attempts'], 5)
+
+    def test_awol_endpoint_and_default_pagination_of_10(self):
+        from employees.models import SecurityAlert
+        for i in range(15):
+            SecurityAlert.objects.create(
+                employee=self.reg_emp,
+                alert_type='login_attempt',
+                severity='low',
+                message=f'Alert {i}',
+                details={'attempt': i},
+            )
+        admin_client = APIClient()
+        admin_client.force_authenticate(user=self.admin_user)
+
+        alerts_resp = admin_client.get('/api/security-alerts/')
+        self.assertEqual(alerts_resp.status_code, 200)
+        self.assertEqual(alerts_resp.json()['count'], 15)
+        self.assertEqual(len(alerts_resp.json()['results']), 10)
+
+        awol_resp = admin_client.get('/api/awol/')
+        self.assertEqual(awol_resp.status_code, 200)
+        self.assertEqual(awol_resp.json()['count'], 1)
+        self.assertEqual(awol_resp.json()['results'][0]['id'], self.other_emp.id)
+
+    def test_unauthenticated_blocked_by_default(self):
+        anon = APIClient()
+        self.assertEqual(anon.get('/api/employees/').status_code, 401)
+        self.assertEqual(anon.get('/api/stats/').status_code, 401)
+        self.assertEqual(anon.get('/api/security-alerts/').status_code, 401)
+
+    def test_edit_request_blocks_role_escalation(self):
+        from employees.models import EditRequest
+        er = EditRequest.objects.create(
+            employee=self.reg_emp,
+            requested_data={'role': 'Admin', 'is_active': True, 'phone_number': '09171234567'},
+        )
+        admin_client = APIClient()
+        admin_client.force_authenticate(user=self.admin_user)
+        resp = admin_client.patch(f'/api/edit-requests/{er.id}/approve/')
+        self.assertEqual(resp.status_code, 200)
+        self.reg_emp.refresh_from_db()
+        self.assertEqual(self.reg_emp.role, 'Employee')
+        self.assertEqual(self.reg_emp.phone_number, '09171234567')
+
+    def test_activity_log_replaces_ip_with_location(self):
+        from employees.models import ActivityLog
+        ActivityLog.objects.create(
+            user=self.admin_user,
+            employee=self.admin_emp,
+            role='Admin',
+            action='login',
+            details='secadmin logged in successfully from 127.0.0.1',
+            ip_address='127.0.0.1',
+        )
+        admin_client = APIClient()
+        admin_client.force_authenticate(user=self.admin_user)
+        resp = admin_client.get('/api/activity-logs/')
+        self.assertEqual(resp.status_code, 200)
+        row = resp.json()['results'][0]
+        self.assertNotIn('ip_address', row)
+        self.assertEqual(row['location'], 'Lucena')
+        self.assertNotIn('127.0.0.1', row['details'])
+        self.assertIn('Lucena', row['details'])
+        self.assertEqual(row['username'], 'secadmin')

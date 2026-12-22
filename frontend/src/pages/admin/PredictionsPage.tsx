@@ -782,22 +782,6 @@ export const PredictionsPage: React.FC = () => {
                         </div>
                       </div>
 
-                      {Array.isArray(attrition.model_evaluations) && attrition.model_evaluations.length > 0 && (
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                          {attrition.model_evaluations.map((ev: any) => (
-                            <div key={ev.model_name} className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 text-xs space-y-1">
-                              <div className="font-semibold text-slate-900 dark:text-white flex items-center justify-between">
-                                <span>{ev.model_name}</span>
-                                <span className="text-[11px] font-normal text-slate-500">F1: {ev.f1_score}% · AUC: {ev.roc_auc}%</span>
-                              </div>
-                              <div className="text-slate-600 dark:text-slate-400 tabular-nums">
-                                Accuracy: {ev.accuracy}% · Precision: {ev.precision}% · Recall: {ev.recall}% · RMSE: {ev.rmse}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-
                       <div className="space-y-2">
                         {attrition.model_references.map((ref: any, idx: number) => (
                           <div key={idx} className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 text-xs space-y-1">

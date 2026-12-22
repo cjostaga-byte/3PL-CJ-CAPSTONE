@@ -21,7 +21,7 @@ export const LogoutButton: React.FC<LogoutButtonProps> = ({
     try {
       await Promise.all([
         Promise.resolve(onLogout()),
-        new Promise((resolve) => setTimeout(resolve, 600)),
+        new Promise((resolve) => setTimeout(resolve, 100)),
       ]);
     } catch {
       setIsLoggingOut(false);
